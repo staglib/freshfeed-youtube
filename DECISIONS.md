@@ -1,0 +1,249 @@
+# Decision record — freshfeed-youtube
+
+Append-only. Newest decisions at the bottom. Each entry: date, decision, why.
+
+---
+
+## 2026-11-29 — Review round 1 (architecture)
+
+Reviewer: `deepseek/deepseek-v4-pro#high`, arch agent, read-only, one pass.
+Scope: the "own the feed" pipeline as first proposed.
+
+Verdict: sound, not over-built. Two fragile joints (cold-start supply, source
+reliability). Adopted:
+
+- Seed channels derived from the user's own Takeout history — free cold start.
+- Invidious demoted from primary source to best-effort (T4).
+- Dedupe owned by the pipeline, not by FreeTube's `history.db`.
+- The "no topic above 40%" rule dropped: unverifiable without a taxonomy.
+- `runs` health table added; a dead source must yield empty, not a crash.
+
+## 2026-11-29 — Review round 2 (decision sign-off)
+
+Same reviewer, on the written spec. Result: **13 ACCEPT, 1 CHANGE, 0 REJECT.**
+
+| # | Decision | Verdict |
+|---|---|---|
+| D1 | Python 3.11+, stdlib only, no venv | ACCEPT — dependency rot is the real long-term killer |
+| D2 | `watched` authoritative; FreeTube DB is cross-check only | ACCEPT |
+| D3 | Served once = never offered again, watched or not | ACCEPT — matches the actual complaint (repeats) |
+| D4 | ≥50% never-watched, 1/channel/day, 10–15 items, no taxonomy | ACCEPT |
+| D5 | Top-150 by watch count active, 120 polled/run | ACCEPT (see corrections) |
+| D6 | Shorts detected via `/shorts/` link in RSS | ACCEPT — structural, RSS has no duration |
+| D7 | UTC storage, local run date as the partition | ACCEPT |
+| D8 | API key in 0600 file/env, never in config | ACCEPT |
+| D9 | systemd user timer with `Persistent=true` | ACCEPT |
+| D10 | Any source may return empty; exit 0 unless DB/config fails | ACCEPT |
+| D11 | Static `today.html`, `queue.txt`, `latest.json`; `freetube://` | ACCEPT |
+| D12 | Discovery only from Takeout, subs, query results, manual list | ACCEPT (thin joint, see corrections) |
+| D13 | Data API key optional, RSS-only must still work | ACCEPT |
+| JC1 | 120 RSS fetches/day | ACCEPT — far under any limit |
+| JC2 | Max 3 per bucket per day | **CHANGE** — inert: buckets only existed on search results |
+
+Corrections applied to the spec the same day:
+
+1. **Channel-ID resolution added.** Takeout gives URLs and handles; RSS needs bare
+   `UC…`. Resolve ladder plus an `aliases` cache, or run one yields unpollable channels.
+2. **Pool A given a supply line.** It now includes the 90-day-stale channels *and*
+   never-watched subscriptions, with `channels.last_watched_at` to compute it, and a
+   seed-time warning if the pool is thinner than `2 × target_items`.
+3. **Streaming parse.** A whole-file `json.load` on a multi-hundred-MB export would stall
+   or exhaust memory. Chunked reader, one object at a time.
+4. **Bucket cap made real.** `channels.bucket` added so the per-bucket limit applies to
+   RSS items, not just search results.
+
+## 2026-11-29 — Empirical correction (real export)
+
+The first real export overturned two assumptions in the spec:
+
+- **History retention is ~90 days** (91 days of data ending today). So "watched more than
+  90 days ago" is structurally empty — 16 channels. The `watched` table must accumulate
+  from day one; the export is a starting point, not a history.
+- **Pool A = 133 channels**, the never-watched subscriptions, not stale history. Enough
+  for 14 days × 8/day with 21 spare, so M1 must activate subscriptions.
+- **Format is HTML by default**, not JSON. Parser handles both.
+
+Baseline: 5,653 watch events, 5,321 unique videos, 332 repeats (5.9%), 2,708 channels,
+top-10 channel share 14.2%. The loop is same-video resurfacing, not channel concentration.
+
+## 2026-11-29 — Naming and location
+
+Project is `freshfeed-youtube/` (user, 2026-11-29). Spec lives here, not in
+`/tmp/opencode`. Not registered in the desktop app; registration is a separate decision.
+
+## 2026-11-29 — Review round 3 (code review) and fixes
+
+Reviewer: `deepseek/deepseek-v4-pro#high`, reviewer agent, read-only, on the M1 code.
+Result: 4 MEDIUM, 7 LOW; no HIGH. All addressed, 18 tests green.
+
+The one that mattered: **"1 per channel per day" was enforced per run, not per day**,
+so a same-day second run could serve a second video from the same channel. Fixed in
+`select.candidates` with a channel/served_on exclusion and a regression test.
+
+Also fixed: HTML timestamps ignored the timezone abbreviation; failed channels advanced
+`last_polled` (delaying retry); nested `<div>` truncation and whole-file HTML reads;
+`video_id` validated before interpolation; `origin` no longer overwritten on upsert;
+one `runs` row per run instead of N+1; BOM and non-array JSON handled; TOML errors
+reported instead of traced; `mark_served` records `origin='served'` in `watched`.
+
+Accepted as-is: the 50% pool-A quota warns and fails `verify` rather than refusing to
+produce a feed. Refusing would leave the user with no page; the failure is visible in
+both the header and `verify`.
+
+## 2026-11-29 — Review round 4 (fix verification)
+
+Re-review of the round-3 fixes: 9 RESOLVED, 2 still open, 5 new findings.
+All closed:
+
+- **Schema migration** — `CREATE TABLE IF NOT EXISTS` cannot add a column to an
+  existing DB, so `served_pool` had no upgrade path. `db._migrate()` now adds
+  `videos.served_pool` and `channels.subscribed` via `PRAGMA table_info`. This was
+  the only finding that could crash a real upgraded install.
+- **origin overwritten on upsert** — provenance is now insert-only.
+- **stats repeat metric** — filters `origin <> 'served'`, so a normal serve no longer
+  looks like a guarantee-1 violation.
+- **verify false positive on re-seed** — compares the watch date against `served_on`.
+- **pool A share** — now the worst of the last 7 served days, not just the latest, so
+  one good day cannot mask a bad one.
+- **render** — `video_id` escaped as defence in depth.
+
+## 2026-11-29 — FreeTube integration (push)
+
+FreeTube has no plugin API, but its `.db` files are **NeDB** (newline-delimited
+JSON), not SQLite. A playlist is an ordinary document with a `videos` array, so
+`freshfeed push` writes `FreshFeed <date>` into `~/.config/FreeTube/playlists.db`
+and it appears under Playlists.
+
+Constraints, deliberately enforced:
+
+- Refuses to write while FreeTube is running (the app holds the file in memory and
+  would overwrite the change). `--force` exists but is not the default.
+- Read-modify-write with a timestamped backup, atomic `os.replace`, original file
+  mode preserved.
+- Minimal video fields only (`videoId`, `title`, `author`, `authorId`,
+  `lengthSeconds`, `playlistItemId`, `timeAdded`, `type`), so a schema change is
+  more likely to ignore the entry than to crash the app.
+- Keeps the last 7 daily playlists, prunes older `freshfeed-*` documents only.
+- Config `[freetube] push = true` wires it into the morning run; if FreeTube is
+  open at 06:30 it logs "skipped" and the page still works.
+
+This is an unsupported private format. The safe fallback remains the HTML page.
+
+## 2026-11-29 — FreeTube subscriptions + 50-item playlist
+
+- `freshfeed subscribe` writes the 133 never-watched channels into every FreeTube
+  profile (`{id, name, thumbnail}` objects), same NeDB read-modify-verify path as
+  the playlist. Channels page is populated; both profiles carry the list.
+- `is_running()` now matches **argv**, not the joined command line: a shell whose
+  command text merely mentioned `app.asar` was a false positive that blocked writes.
+- `target_items` raised 12 -> 50 at the user's request. Today's playlist: 50 videos,
+  52% from never-watched channels, `verify` green. Pool A had 146 candidates, so at
+  25 unseen/day the unseen pool lasts about a week before leaning on pool B.
+- Verified in the running app: playlist card shows 50, subscriptions feed populated.
+
+## 2026-11-29 — Discovery buckets (no API key required)
+
+Tested YouTube's own search endpoint before building: HTTP 200, results returned,
+and the **date-window filters still work** (`EgIIAw==` = this week, `EgIIBA==` =
+this month) even though the upload-date *sort* is gone (`CAI=` is ignored).
+
+So discovery needs no Google Cloud project and no key:
+
+- `freshfeed/discover.py` posts to `youtubei/v1/search` with a bucket query and a
+  date window, then orders locally by the parsed "N days ago" text.
+- Eight buckets by default (longform, technical, linux, history, science, craft,
+  cooking, music); each returns ~17–20 videos per run.
+- Discovered videos are inserted with their bucket; discovered channels are added
+  inactive and only activated after producing three candidates, so polling volume
+  does not explode.
+- First live run: 109 results, 100 new videos; never-watched candidates 282 (was
+  ~146); 459 distinct channels with candidates.
+- `max_per_bucket` raised 3 -> 8, otherwise eight buckets would cap a 50-item feed
+  at 24 real-bucket items.
+
+## 2026-11-29 — Review round 5 (end-to-end) and fixes
+
+Reviewer: `deepseek/deepseek-v4-pro#high`. Result: 4 MEDIUM, 6 LOW, no HIGH.
+
+- **Observability (M):** `kept` was shared between discovery and RSS, so the `rss`
+  row logged both. Separate counters now; each source logs only its own inserts.
+- **Silent discovery failure (M):** `discover()` swallowed per-bucket exceptions
+  and always logged `error=None`, so a throttled morning looked healthy. It now
+  returns `(found, errors)` and the run log carries the failing bucket names.
+- **Hard-coded paths (M):** the launcher resolves its own directory; the unit and
+  desktop files are documented as an install contract in the README.
+- **Duplicate `_id` lines (M):** NeDB appends updates, and a shutdown race had left
+  two lines per profile. `read_docs` now collapses duplicates (last wins) before
+  any write, so subscriptions cannot be appended to phantom duplicates.
+- **LOW:** vacuous test fixed (it asserted `X and None`); Shorts detection from
+  `lengthText` (<= 60 s); channel promotion now counts *eligible* candidates, not
+  raw rows; backups pruned to the last 3; `is_running` also matches Flatpak.
+- 26 tests green; live discovery logged `discover 102/30` and `rss` separately.
+
+## 2026-11-29 — "Unseen" is not enough: seen-elsewhere and dismissal
+
+User objection: never-watched is not the same as never-seen; a video can have been
+offered and ignored. Correct, and now handled in four layers:
+
+1. **watched** — every id from Takeout history.
+2. **saved** — every id in any Takeout playlist, including Watch Later. Saving is
+   intent: the video was considered, so it is never served as new.
+3. **served** — every id this tool has ever put on the page, clicked or not. The
+   page marks `served_on` at render time, so ignoring an item removes it forever.
+4. **dismissed** — a new `dismissed` table plus `freshfeed dismiss` and
+   `freshfeed dismiss-channel`, for anything known from elsewhere.
+
+Known limit, stated plainly: YouTube's own impressions (what it showed and the user
+scrolled past) are not in Takeout and cannot be reconstructed. Layers 1–4 are the
+best available proxies; layer 3 is exact for everything this tool shows.
+
+Seed re-imports playlists as `origin='saved'` (10 ids here) and no longer resets the
+active flag on discovery/manual channels, so a re-seed does not undo promotion.
+
+## 2026-11-29 — Phase 1 closed
+
+Delivered and running unattended: RSS + discovery ingestion, four-layer dedupe,
+50-item daily selection with quotas, static page, FreeTube playlist (50) and
+subscriptions (133), systemd timer at 06:30, `verify` on all four guarantees,
+28 tests.
+
+Evidence: `verification-phase1-20261129.md`.
+Operating runbook, limits and rollback: `CLOSEOUT-PHASE-1.md`.
+
+Deferred, with reasons in the closeout: per-bucket minimums, the optional Data API
+path (discovery works without a key), a local dismissal UI, FreeTube `history.db`
+cross-check, phone/TV delivery.
+
+No Git repository; the Proton Documents mirror is the only backup.
+
+## 2026-11-29 — Phase 2 proposal, three review rounds
+
+`PHASE-2-PROPOSAL.md` (rev 4) sets out discovery, selection and telemetry changes.
+Three adversarial rounds by `deepseek/deepseek-v4-pro#high` against the source files;
+36 findings, all closed. Verdicts: round 1 "not sound enough to implement as written"
+(6 HIGH), round 2 "not sound" (3 NEW HIGH from the round-1 rewrite), round 3 "sound
+with fixes" (2 NEW MEDIUM from the round-2 arithmetic).
+
+What the rounds changed, not just polished:
+
+- Selection quotas are computed in one fill-up pass, not transferred between bands.
+  Both transfer formulations were wrong: rev 2 moved quota to the band that could not
+  fill it; rev 3 left a stale surplus that over-donated and a shortfall with nowhere
+  to go (list at 45 of 50 with supply available).
+- `coverage_s` restored as an interval union. Summing deltas made it identical to
+  `played_s`, which reduced the attention metric to played/duration (>1 on re-watch).
+- Stage order: cache ingestion before the floor depends on it, novel band armed only
+  once bridge/probe queries exist, S1 floor 6 rather than 10.
+- Telemetry: port 0 + `DevToolsActivePort` (verified: file written, 127.0.0.1 only);
+  flush requires `readyState >= 3` so a buffer stall is not an exit.
+- `next` verified with our pinned client version: 21 `lockupViewModel`, no
+  `compactVideoRenderer` — related expansion works without a version change.
+
+Own finding the review missed, caught by writing the allocation as an executable
+check (`/tmp/opencode/ff_alloc_check.py`, 8 cases): the novel-band growth step did not
+cap at `supply[novel]`, so a thin novel pool would over-allocate. Fixed; all 8 pass.
+
+Fork decision recorded: not needed for telemetry (CDP proven), AGPL + ~1,700
+commits/yr + an import whitelist that drops unknown fields make it a poor trade.
+
+No code changed. `PHASE-2-PROPOSAL.md` is a proposal awaiting owner approval.

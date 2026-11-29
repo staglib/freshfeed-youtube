@@ -1,0 +1,241 @@
+"""SQLite store: schema, connections, and small write helpers."""
+
+from __future__ import annotations
+
+import sqlite3
+from datetime import datetime, timezone
+from pathlib import Path
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS channels (
+  channel_id      TEXT PRIMARY KEY,
+  name            TEXT,
+  origin          TEXT,
+  watch_count     INTEGER DEFAULT 0,
+  last_watched_at TEXT,
+  bucket          TEXT,
+  subscribed      INTEGER DEFAULT 0,
+  last_polled     TEXT,
+  active          INTEGER DEFAULT 1,
+  added_at        TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS aliases (
+  alias       TEXT PRIMARY KEY,
+  channel_id  TEXT NOT NULL,
+  resolved_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS videos (
+  video_id     TEXT PRIMARY KEY,
+  channel_id   TEXT NOT NULL,
+  title        TEXT NOT NULL,
+  published_at TEXT,
+  is_short     INTEGER DEFAULT 0,
+  views        INTEGER,
+  source       TEXT,
+  bucket       TEXT,
+  content_fp   TEXT,
+  first_seen   TEXT NOT NULL,
+  served_on    TEXT,
+  served_pool  TEXT,
+  dismissed    INTEGER DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_videos_channel ON videos(channel_id);
+CREATE INDEX IF NOT EXISTS idx_videos_served  ON videos(served_on);
+
+CREATE TABLE IF NOT EXISTS watched (
+  video_id   TEXT PRIMARY KEY,
+  watched_at TEXT,
+  origin     TEXT
+);
+
+CREATE TABLE IF NOT EXISTS rules (
+  key   TEXT PRIMARY KEY,
+  value TEXT
+);
+
+CREATE TABLE IF NOT EXISTS dismissed (
+  video_id TEXT PRIMARY KEY,
+  reason   TEXT,
+  ts       TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS runs (
+  ts      TEXT NOT NULL,
+  source  TEXT NOT NULL,
+  fetched INTEGER,
+  kept    INTEGER,
+  error   TEXT
+);
+"""
+
+
+def utcnow() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def local_day() -> str:
+    return datetime.now().strftime("%Y-%m-%d")
+
+
+def connect(path: str | Path) -> sqlite3.Connection:
+    p = Path(path).expanduser()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(p), timeout=30)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA foreign_keys=ON")
+    return conn
+
+
+def init(conn: sqlite3.Connection) -> None:
+    conn.executescript(SCHEMA)
+    _migrate(conn)
+    conn.commit()
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Add columns that CREATE TABLE IF NOT EXISTS cannot add to an old DB."""
+    vcols = {row["name"] for row in conn.execute("PRAGMA table_info(videos)")}
+    if "served_pool" not in vcols:
+        conn.execute("ALTER TABLE videos ADD COLUMN served_pool TEXT")
+    ccols = {row["name"] for row in conn.execute("PRAGMA table_info(channels)")}
+    if "subscribed" not in ccols:
+        conn.execute("ALTER TABLE channels ADD COLUMN subscribed INTEGER DEFAULT 0")
+
+
+def upsert_channel(
+    conn: sqlite3.Connection,
+    channel_id: str,
+    name: str | None = None,
+    origin: str | None = None,
+    watch_count: int | None = None,
+    last_watched_at: str | None = None,
+    active: int | None = None,
+    subscribed: int | None = None,
+) -> None:
+    now = utcnow()
+    row = conn.execute(
+        "SELECT channel_id FROM channels WHERE channel_id = ?", (channel_id,)
+    ).fetchone()
+    if row is None:
+        conn.execute(
+            """INSERT INTO channels
+               (channel_id, name, origin, watch_count, last_watched_at, subscribed,
+                active, added_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                channel_id,
+                name,
+                origin,
+                watch_count or 0,
+                last_watched_at,
+                subscribed or 0,
+                1 if active is None else active,
+                now,
+            ),
+        )
+    else:
+        sets, vals = [], []
+        if name:
+            sets.append("name = ?")
+            vals.append(name)
+        # `origin` records where the channel came from and is set once, on insert.
+        # Updating it here would relabel watched channels as subscriptions.
+        if watch_count is not None:
+            sets.append("watch_count = ?")
+            vals.append(watch_count)
+        if last_watched_at:
+            sets.append("last_watched_at = ?")
+            vals.append(last_watched_at)
+        if active is not None:
+            sets.append("active = ?")
+            vals.append(active)
+        if subscribed is not None:
+            sets.append("subscribed = ?")
+            vals.append(subscribed)
+        if sets:
+            vals.append(channel_id)
+            conn.execute(
+                f"UPDATE channels SET {', '.join(sets)} WHERE channel_id = ?", vals
+            )
+
+
+def upsert_video(
+    conn: sqlite3.Connection,
+    video_id: str,
+    channel_id: str,
+    title: str,
+    published_at: str | None,
+    is_short: int,
+    views: int | None,
+    source: str,
+    bucket: str | None = None,
+) -> bool:
+    """Insert a video if new. Returns True when a row was added."""
+    fp = f"{channel_id}|{title.strip().lower()}"
+    cur = conn.execute(
+        """INSERT OR IGNORE INTO videos
+           (video_id, channel_id, title, published_at, is_short, views, source,
+            bucket, content_fp, first_seen)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            video_id,
+            channel_id,
+            title,
+            published_at,
+            is_short,
+            views,
+            source,
+            bucket,
+            fp,
+            utcnow(),
+        ),
+    )
+    return cur.rowcount > 0
+
+
+def add_watched(
+    conn: sqlite3.Connection, video_id: str, when: str | None, origin: str
+) -> None:
+    conn.execute(
+        """
+        INSERT INTO watched (video_id, watched_at, origin) VALUES (?, ?, ?)
+        ON CONFLICT(video_id) DO UPDATE SET
+          origin = CASE WHEN watched.origin = 'served' THEN excluded.origin
+                        ELSE watched.origin END,
+          watched_at = CASE WHEN watched.origin = 'served' THEN excluded.watched_at
+                            ELSE watched.watched_at END
+        """,
+        (video_id, when, origin),
+    )
+
+
+def set_rule(conn: sqlite3.Connection, key: str, value: str) -> None:
+    conn.execute(
+        "INSERT INTO rules (key, value) VALUES (?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (key, value),
+    )
+
+
+def get_rule(
+    conn: sqlite3.Connection, key: str, default: str | None = None
+) -> str | None:
+    row = conn.execute("SELECT value FROM rules WHERE key = ?", (key,)).fetchone()
+    return row["value"] if row else default
+
+
+def log_run(
+    conn: sqlite3.Connection,
+    source: str,
+    fetched: int = 0,
+    kept: int = 0,
+    error: str | None = None,
+) -> None:
+    conn.execute(
+        "INSERT INTO runs (ts, source, fetched, kept, error) VALUES (?, ?, ?, ?, ?)",
+        (utcnow(), source, fetched, kept, error),
+    )

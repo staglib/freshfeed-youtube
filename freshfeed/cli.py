@@ -1,0 +1,770 @@
+"""Command line: init, seed, run, stats."""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import random
+import re
+import sqlite3
+import sys
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from . import __version__, config, db, discover, freetube, render, rss, select, takeout
+
+
+def _connect(cfg: config.Config) -> sqlite3.Connection:
+    conn = db.connect(cfg.path(cfg.db_path))
+    db.init(conn)
+    return conn
+
+
+def cmd_seed(args: argparse.Namespace) -> int:
+    cfg = config.load(args.config)
+    conn = _connect(cfg)
+
+    root = Path(args.takeout).expanduser()
+    if root.is_file():
+        root = root.parent
+
+    history = takeout.find_history(root)
+    subs_file = takeout.find_subscriptions(root)
+    if history is None:
+        print(f"no watch-history.(json|html) under {root}", file=sys.stderr)
+        return 2
+
+    events = 0
+    ids = 0
+    per_channel: dict[str, list[datetime]] = {}
+    counts: dict[str, int] = {}
+
+    for ev in takeout.iter_history(history):
+        events += 1
+        if ev.video_id:
+            db.add_watched(
+                conn, ev.video_id, ev.when.isoformat() if ev.when else None, "takeout"
+            )
+            ids += 1
+        if ev.channel_id:
+            counts[ev.channel_id] = counts.get(ev.channel_id, 0) + 1
+            if ev.when:
+                per_channel.setdefault(ev.channel_id, []).append(ev.when)
+
+    saved = takeout.load_saved(root)
+    for video_id, when in saved:
+        db.add_watched(conn, video_id, when, "saved")
+
+    subs: list[takeout.Subscription] = []
+    if subs_file:
+        subs = takeout.load_subscriptions(subs_file)
+    sub_ids = {s.channel_id for s in subs}
+
+    for cid, n in sorted(counts.items(), key=lambda kv: -kv[1]):
+        last = max(per_channel.get(cid, []), default=None)
+        db.upsert_channel(
+            conn,
+            cid,
+            origin="takeout_watch",
+            watch_count=n,
+            last_watched_at=last.isoformat() if last else None,
+            subscribed=1 if cid in sub_ids else 0,
+            active=1,
+        )
+    for s in subs:
+        db.upsert_channel(
+            conn,
+            s.channel_id,
+            name=s.title,
+            origin="takeout_subs",
+            subscribed=1,
+            active=1,
+        )
+
+    # Active set = every subscription + the N most-watched channels. Only the
+    # Takeout-derived channels are reset; discovery/manual state is preserved so a
+    # re-seed does not undo promotion or dismissal.
+    conn.execute(
+        "UPDATE channels SET active = 0 WHERE origin IN ('takeout_watch', 'takeout_subs')"
+    )
+    conn.execute(
+        "UPDATE channels SET active = 1 WHERE subscribed = 1 OR origin = 'manual'"
+    )
+    conn.execute(
+        """UPDATE channels SET active = 1 WHERE channel_id IN (
+               SELECT channel_id FROM channels
+                WHERE origin = 'takeout_watch'
+                ORDER BY watch_count DESC LIMIT ?)""",
+        (cfg.max_watched_channels,),
+    )
+
+    db.set_rule(conn, "seeded", "1")
+    db.set_rule(conn, "seeded_at", db.utcnow())
+    conn.commit()
+
+    cutoff = (
+        datetime.now(timezone.utc) - timedelta(days=cfg.lookback_days)
+    ).isoformat()
+    pool_a = conn.execute(
+        "SELECT COUNT(*) AS n FROM channels WHERE last_watched_at IS NULL OR last_watched_at < ?",
+        (cutoff,),
+    ).fetchone()["n"]
+    total = conn.execute("SELECT COUNT(*) AS n FROM channels").fetchone()["n"]
+    active_n = conn.execute(
+        "SELECT COUNT(*) AS n FROM channels WHERE active = 1"
+    ).fetchone()["n"]
+
+    print(f"history file      {history.name}")
+    print(f"events            {events:,}")
+    print(f"video ids         {ids:,}")
+    print(f"channels watched  {len(counts):,}")
+    print(f"subscriptions     {len(subs):,}")
+    print(f"channels total    {total:,}  ({active_n:,} active, polled in rotation)")
+    print(f"pool A now        {pool_a:,}  (never watched or > {cfg.lookback_days}d)")
+    if pool_a < cfg.target_items * 2:
+        print(
+            "warning: pool A is thin; expect pool-B items to fill the gap",
+            file=sys.stderr,
+        )
+    return 0
+
+
+def _poll_one(cid: str, cfg: config.Config):
+    feed = rss.parse_feed(
+        rss.fetch(rss.FEED_URL.format(cid=cid), cfg.fetch_timeout), cid
+    )
+    return feed
+
+
+def _ingest_discovery(
+    conn: sqlite3.Connection, cfg: config.Config
+) -> tuple[int, int, list[str]]:
+    found, errors = discover.discover(
+        cfg.buckets, cfg.discover_range, cfg.request_delay
+    )
+    kept = 0
+    for item in found:
+        if not item.channel_id:
+            continue
+        row = conn.execute(
+            "SELECT channel_id FROM channels WHERE channel_id = ?", (item.channel_id,)
+        ).fetchone()
+        if row is None:
+            # Newly discovered channels stay inactive until they prove useful, so
+            # polling volume does not explode on day one.
+            db.upsert_channel(
+                conn, item.channel_id, name=item.channel_name, origin="query", active=0
+            )
+        elif item.channel_name:
+            db.upsert_channel(conn, item.channel_id, name=item.channel_name)
+        conn.execute(
+            "UPDATE channels SET bucket = COALESCE(bucket, ?) WHERE channel_id = ?",
+            (item.bucket, item.channel_id),
+        )
+        if db.upsert_video(
+            conn,
+            item.video_id,
+            item.channel_id,
+            item.title,
+            item.published_at,
+            item.is_short,
+            None,
+            "discover",
+            item.bucket,
+        ):
+            kept += 1
+
+    # Promote a discovery channel only when it has produced eligible candidates,
+    # not merely raw rows: shorts, stale and already-seen videos do not count.
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=cfg.max_age_days)).isoformat()
+    conn.execute(
+        """
+        UPDATE channels SET active = 1
+         WHERE origin = 'query' AND active = 0
+           AND (SELECT COUNT(*) FROM videos v
+                 WHERE v.channel_id = channels.channel_id
+                   AND v.source = 'discover'
+                   AND v.is_short = 0
+                   AND v.served_on IS NULL
+                   AND v.published_at >= ?
+                   AND NOT EXISTS (
+                         SELECT 1 FROM watched w WHERE w.video_id = v.video_id)) >= 3
+        """,
+        (cutoff,),
+    )
+    db.log_run(
+        conn,
+        "discover",
+        len(found),
+        kept,
+        None
+        if not errors
+        else f"{len(errors)} buckets failed: {', '.join(errors[:4])}",
+    )
+    return len(found), kept, errors
+
+
+def cmd_discover(args: argparse.Namespace) -> int:
+    cfg = config.load(args.config)
+    conn = _connect(cfg)
+    found, kept, errors = _ingest_discovery(conn, cfg)
+    conn.commit()
+    print(f"buckets    {len(cfg.buckets)}")
+    print(f"found      {found}")
+    print(f"new videos {kept}")
+    if errors:
+        print(f"failed     {len(errors)} buckets: {', '.join(errors)}")
+    active = conn.execute(
+        "SELECT COUNT(*) FROM channels WHERE origin='query' AND active=1"
+    ).fetchone()[0]
+    print(f"channels   {active} discovery channels active")
+    return 0
+
+
+def cmd_run(args: argparse.Namespace) -> int:
+    cfg = config.load(args.config)
+    conn = _connect(cfg)
+
+    if not db.get_rule(conn, "seeded"):
+        print("not seeded: run `freshfeed seed --takeout <dir>` first", file=sys.stderr)
+        return 2
+
+    now = datetime.now(timezone.utc)
+    today = db.local_day()
+
+    rows = conn.execute(
+        """
+        SELECT channel_id FROM channels
+         WHERE active = 1
+         ORDER BY last_polled IS NOT NULL, last_polled ASC, channel_id
+         LIMIT ?
+        """,
+        (cfg.max_channels_per_run,),
+    ).fetchall()
+    targets = [r["channel_id"] for r in rows]
+
+    fetched = kept = errors = gone = 0
+    failures: list[str] = []
+    rate_limited = False
+    discovered = 0
+    if not args.no_fetch and cfg.discover_enabled:
+        discovered, new_from_search, disc_errors = _ingest_discovery(conn, cfg)
+        print(
+            f"discover   {discovered} results from {len(cfg.buckets)} buckets, "
+            f"{new_from_search} new"
+        )
+        if disc_errors:
+            print(
+                f"discover   {len(disc_errors)} buckets failed: "
+                f"{', '.join(disc_errors[:4])}",
+                file=sys.stderr,
+            )
+    if args.no_fetch:
+        print(f"skip fetch (--no-fetch): {len(targets)} channels would be polled")
+    elif targets:
+        # Sequential and paced on purpose. A burst of parallel requests is what
+        # gets the IP throttled, and the throttle then breaks playback in FreeTube.
+        for index, cid in enumerate(targets, 1):
+            try:
+                feed = _poll_one(cid, cfg)
+            except rss.ChannelGone:
+                gone += 1
+                conn.execute(
+                    "UPDATE channels SET active = 0 WHERE channel_id = ?", (cid,)
+                )
+                continue
+            except rss.RateLimited as exc:
+                rate_limited = True
+                failures.append(str(exc))
+                break
+            except Exception as exc:  # noqa: BLE001 - a dead channel must not stop the run
+                errors += 1
+                failures.append(f"{cid}:{type(exc).__name__}")
+                # Do NOT advance last_polled: a failed channel must be retried
+                # on the next run, not pushed to the back of the rotation.
+                continue
+            fetched += len(feed.videos)
+            for v in feed.videos:
+                if db.upsert_video(
+                    conn,
+                    v.video_id,
+                    v.channel_id or cid,
+                    v.title,
+                    v.published_at,
+                    v.is_short,
+                    v.views,
+                    "rss",
+                ):
+                    kept += 1
+            conn.execute(
+                "UPDATE channels SET last_polled = ?, name = COALESCE(?, name) WHERE channel_id = ?",
+                (db.utcnow(), feed.channel_name, cid),
+            )
+            if index % 25 == 0:
+                conn.commit()
+            time.sleep(cfg.request_delay + random.uniform(0, cfg.request_delay / 2))
+
+        if rate_limited:
+            db.log_run(conn, "rss", fetched, kept, "rate limited: stopped early")
+            print(
+                "warning: YouTube started throttling this IP; stopped polling. "
+                "Lower request_delay or wait before the next run.",
+                file=sys.stderr,
+            )
+        else:
+            db.log_run(
+                conn,
+                "rss",
+                fetched,
+                kept,
+                None
+                if errors == 0
+                else f"{errors} channels failed: {', '.join(failures[:5])}",
+            )
+
+    conn.commit()
+
+    already = conn.execute(
+        "SELECT COUNT(*) FROM videos WHERE served_on = ?", (today,)
+    ).fetchone()[0]
+    gap = max(0, cfg.target_items + args.more - already)
+
+    sel = select.select(conn, cfg, now, target=gap, day=today) if gap > 0 else None
+    if sel:
+        select.mark_served(conn, sel.items, today)
+        db.set_rule(conn, f"warn:{today}", json.dumps(sel.warnings))
+        conn.commit()
+
+    # Render the whole day, not just this run, so a second run tops up rather
+    # than replacing the page.
+    items = select.picks_for_day(conn, today)
+    day_sel = select.Selection(items=items)
+    day_sel.pool_a_used = sum(1 for p in items if p.pool == "A")
+    if sel:
+        day_sel.warnings = sel.warnings
+        day_sel.pool_a_available = sel.pool_a_available
+        day_sel.pool_b_available = sel.pool_b_available
+    else:
+        stored = db.get_rule(conn, f"warn:{today}", "[]")
+        try:
+            day_sel.warnings = json.loads(stored or "[]")
+        except ValueError:
+            day_sel.warnings = []
+
+    out_dir = cfg.path(cfg.output_dir)
+    render.render_html(conn, day_sel, out_dir / "today.html", now, cfg.lookback_days)
+    render.render_json(day_sel, out_dir / "latest.json", now)
+
+    print(
+        f"polled     {len(targets)} channels, {fetched} entries, {kept} new, "
+        f"{errors} errors, {gone} gone"
+    )
+    print(
+        f"day        {len(items)}/{cfg.target_items} items ({already} already served)"
+    )
+    if sel:
+        print(
+            f"pool A     {sel.pool_a_available} available, {sel.pool_a_used} used this run"
+        )
+        print(f"pool B     {sel.pool_b_available} available")
+        for w in sel.warnings:
+            print(f"warning:   {w}", file=sys.stderr)
+    print(f"output     {out_dir / 'today.html'}")
+
+    if cfg.freetube_push:
+        try:
+            result = freetube.push(
+                items, today, name=cfg.freetube_playlist, keep_days=cfg.freetube_keep
+            )
+            print(
+                f"freetube   '{cfg.freetube_playlist} {today}' ({result.written} videos)"
+            )
+        except freetube.FreeTubeError as exc:
+            print(f"freetube   skipped: {exc}", file=sys.stderr)
+    return 0
+
+
+def cmd_verify(args: argparse.Namespace) -> int:
+    cfg = config.load(args.config)
+    conn = _connect(cfg)
+    rows = verify(conn, cfg)
+    bad = 0
+    for name, ok, detail in rows:
+        print(f"{'PASS' if ok else 'FAIL'}  {name:<32} {detail}")
+        bad += 0 if ok else 1
+    return 1 if bad else 0
+
+
+def verify(conn: sqlite3.Connection, cfg: config.Config) -> list[tuple[str, bool, str]]:
+    """Check the hard guarantees against the live database."""
+    out: list[tuple[str, bool, str]] = []
+
+    n = conn.execute(
+        "SELECT COUNT(*) FROM videos v JOIN watched w ON w.video_id = v.video_id "
+        "WHERE v.served_on IS NOT NULL AND w.origin <> 'served' "
+        "AND (w.watched_at IS NULL OR substr(w.watched_at, 1, 10) < v.served_on)"
+    ).fetchone()[0]
+    out.append(("served video was watched first", n == 0, f"{n} violations"))
+
+    n = conn.execute(
+        "SELECT COUNT(*) FROM (SELECT channel_id, served_on, COUNT(*) c FROM videos "
+        "WHERE served_on IS NOT NULL GROUP BY channel_id, served_on HAVING c > ?)",
+        (cfg.max_per_channel,),
+    ).fetchone()[0]
+    out.append(("per-channel per-day cap", n == 0, f"{n} violations"))
+
+    days = conn.execute(
+        "SELECT served_on, COUNT(*) AS total, SUM(served_pool = 'A') AS pool_a "
+        "FROM videos WHERE served_on IS NOT NULL "
+        "GROUP BY served_on ORDER BY served_on DESC LIMIT 7"
+    ).fetchall()
+    if days:
+
+        def share(row) -> float:
+            return (row["pool_a"] or 0) / row["total"] if row["total"] else 0.0
+
+        worst = min(days, key=share)
+        ok = share(worst) >= cfg.min_unwatched_pct
+        out.append(
+            (
+                f"pool A share, last {len(days)}d",
+                ok,
+                f"worst {share(worst):.0%} of {worst['total']} on {worst['served_on']}",
+            )
+        )
+    else:
+        out.append(("pool A share", False, "nothing served yet"))
+
+    since = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+    failed = conn.execute(
+        "SELECT COUNT(*) FROM runs WHERE error IS NOT NULL AND ts >= ?", (since,)
+    ).fetchone()[0]
+    out.append(("source errors in last 24h", failed == 0, f"{failed} failed runs"))
+
+    return out
+
+
+def cmd_push(args: argparse.Namespace) -> int:
+    cfg = config.load(args.config)
+    conn = _connect(cfg)
+    day = args.day or db.local_day()
+    items = select.picks_for_day(conn, day)
+    if not items:
+        print(f"nothing served on {day}", file=sys.stderr)
+        return 2
+
+    path = Path(args.db).expanduser() if args.db else freetube.default_db_path()
+    if args.dry_run:
+        print(f"would add 'FreshFeed {day}' with {len(items)} videos to {path}")
+        for p in items[:5]:
+            print(f"  {p.video_id}  {p.title[:60]}")
+        print(f"  ... {len(items) - 5} more" if len(items) > 5 else "")
+        return 0
+
+    try:
+        result = freetube.push(
+            items,
+            day,
+            db_path=path,
+            name=args.name,
+            keep_days=args.keep,
+            force=args.force,
+        )
+    except freetube.FreeTubeError as exc:
+        print(f"cannot push: {exc}", file=sys.stderr)
+        return 3
+
+    print(f"playlist  {args.name} {day}")
+    print(f"videos    {result.written}")
+    print(f"file      {result.path}")
+    print(f"verified  {result.verified}")
+    print("restart FreeTube to see it under Playlists")
+    return 0
+
+
+def cmd_export_subs(args: argparse.Namespace) -> int:
+    """Write a Takeout-format subscriptions CSV of channels you never watch."""
+    cfg = config.load(args.config)
+    conn = _connect(cfg)
+    cutoff = (
+        datetime.now(timezone.utc) - timedelta(days=cfg.lookback_days)
+    ).isoformat()
+    rows = conn.execute(
+        """
+        SELECT channel_id, name FROM channels
+         WHERE subscribed = 1
+           AND (last_watched_at IS NULL OR last_watched_at < ?)
+         ORDER BY name COLLATE NOCASE
+        """,
+        (cutoff,),
+    ).fetchall()
+    if not rows:
+        print("no unseen subscription channels to export", file=sys.stderr)
+        return 2
+
+    out = Path(args.out).expanduser()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with out.open("w", encoding="utf-8", newline="") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(["Channel Id", "Channel Url", "Channel Title"])
+        for row in rows:
+            writer.writerow(
+                [
+                    row["channel_id"],
+                    f"http://www.youtube.com/channel/{row['channel_id']}",
+                    row["name"] or row["channel_id"],
+                ]
+            )
+    print(f"channels  {len(rows)}")
+    print(f"file      {out}")
+    print("FreeTube: Settings > Data Settings > Import Subscriptions")
+    return 0
+
+
+def cmd_subscribe(args: argparse.Namespace) -> int:
+    """Write the never-watched channels into FreeTube's profiles."""
+    cfg = config.load(args.config)
+    conn = _connect(cfg)
+    cutoff = (
+        datetime.now(timezone.utc) - timedelta(days=cfg.lookback_days)
+    ).isoformat()
+    rows = conn.execute(
+        """
+        SELECT channel_id, name FROM channels
+         WHERE subscribed = 1
+           AND (last_watched_at IS NULL OR last_watched_at < ?)
+         ORDER BY name COLLATE NOCASE
+        """,
+        (cutoff,),
+    ).fetchall()
+    channels = [(r["channel_id"], r["name"] or r["channel_id"]) for r in rows]
+    if not channels:
+        print("no unseen subscription channels to add", file=sys.stderr)
+        return 2
+    try:
+        added = freetube.push_subscriptions(channels, force=args.force)
+    except freetube.FreeTubeError as exc:
+        print(f"cannot subscribe: {exc}", file=sys.stderr)
+        return 3
+    print(f"channels   {len(channels)} considered")
+    print(f"added      {added}")
+    print("restart FreeTube to see them under Channels")
+    return 0
+
+
+def _video_arg(text: str) -> str | None:
+    match = re.search(r"(?:v=|/shorts/|youtu\.be/)([A-Za-z0-9_-]{11})", text)
+    if match:
+        return match.group(1)
+    return text if re.fullmatch(r"[A-Za-z0-9_-]{11}", text) else None
+
+
+def _channel_arg(text: str) -> str | None:
+    match = re.search(r"/channel/(UC[A-Za-z0-9_-]{22})", text)
+    if match:
+        return match.group(1)
+    return text if re.fullmatch(r"UC[A-Za-z0-9_-]{22}", text) else None
+
+
+def cmd_dismiss(args: argparse.Namespace) -> int:
+    cfg = config.load(args.config)
+    conn = _connect(cfg)
+    video_id = _video_arg(args.video)
+    if not video_id:
+        print(f"not a video id or URL: {args.video}", file=sys.stderr)
+        return 2
+    conn.execute(
+        "INSERT INTO dismissed (video_id, reason, ts) VALUES (?, ?, ?) "
+        "ON CONFLICT(video_id) DO UPDATE SET reason = excluded.reason",
+        (video_id, args.reason, db.utcnow()),
+    )
+    conn.execute("UPDATE videos SET dismissed = 1 WHERE video_id = ?", (video_id,))
+    conn.commit()
+    print(f"dismissed  {video_id}")
+    return 0
+
+
+def cmd_dismiss_channel(args: argparse.Namespace) -> int:
+    cfg = config.load(args.config)
+    conn = _connect(cfg)
+    channel_id = _channel_arg(args.channel)
+    if not channel_id:
+        print(f"not a channel id or URL: {args.channel}", file=sys.stderr)
+        return 2
+    conn.execute("UPDATE channels SET active = 0 WHERE channel_id = ?", (channel_id,))
+    marked = conn.execute(
+        "UPDATE videos SET dismissed = 1 WHERE channel_id = ? AND served_on IS NULL",
+        (channel_id,),
+    ).rowcount
+    conn.commit()
+    print(f"channel    {channel_id} deactivated")
+    print(f"videos     {marked} withdrawn")
+    return 0
+
+
+def cmd_today(args: argparse.Namespace) -> int:
+    cfg = config.load(args.config)
+    conn = _connect(cfg)
+    day = args.day or db.local_day()
+    items = select.picks_for_day(conn, day)
+    if not items:
+        print(f"nothing served on {day}")
+        return 0
+    for pick in items:
+        print(
+            f"{pick.video_id}  [{pick.pool}] {pick.channel_name or ''} :: {pick.title}"
+        )
+    print(f"\n{len(items)} items. Dismiss one with: freshfeed dismiss <id>")
+    return 0
+
+
+def cmd_stats(args: argparse.Namespace) -> int:
+    cfg = config.load(args.config)
+    conn = _connect(cfg)
+
+    def one(sql: str, *params):
+        return conn.execute(sql, params).fetchone()[0]
+
+    print(f"channels        {one('SELECT COUNT(*) FROM channels'):,}")
+    print(f"  active        {one('SELECT COUNT(*) FROM channels WHERE active=1'):,}")
+    print(f"videos stored   {one('SELECT COUNT(*) FROM videos'):,}")
+    print(
+        f"  served        {one('SELECT COUNT(*) FROM videos WHERE served_on IS NOT NULL'):,}"
+    )
+    print(f"  watched ids   {one('SELECT COUNT(*) FROM watched'):,}")
+    print(
+        f"repeats served  {one('SELECT COUNT(*) FROM videos WHERE served_on IS NOT NULL AND video_id IN (SELECT video_id FROM watched WHERE origin <> ?)', 'served'):,}"
+    )
+    for r in conn.execute(
+        "SELECT source, MAX(ts) AS last, SUM(error IS NULL) AS ok, SUM(error IS NOT NULL) AS bad "
+        "FROM runs GROUP BY source"
+    ):
+        print(
+            f"runs {r['source']:<4}     last {r['last']}  ok {r['ok']}  failed {r['bad']}"
+        )
+    return 0
+
+
+def cmd_add_channel(args: argparse.Namespace) -> int:
+    cfg = config.load(args.config)
+    conn = _connect(cfg)
+    raw = args.url.strip().rstrip("/")
+    cid = None
+    if raw.startswith("UC") and len(raw) == 24:
+        cid = raw
+    elif "/channel/UC" in raw:
+        cid = raw.split("/channel/")[1][:24]
+    if not cid:
+        print(
+            "handle/URL resolution is not implemented yet; pass the channel's UC… id "
+            "(youtube.com/channel/UC…)",
+            file=sys.stderr,
+        )
+        return 2
+    db.upsert_channel(conn, cid, origin="manual", active=1)
+    conn.commit()
+    print(f"added {cid}")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="freshfeed", description="Local novelty-first YouTube feed"
+    )
+    p.add_argument("--version", action="version", version=f"freshfeed {__version__}")
+    p.add_argument("--config", help="path to config.toml", default=None)
+    sub = p.add_subparsers(dest="command", required=True)
+
+    s = sub.add_parser("seed", help="import a Google Takeout export")
+    s.add_argument(
+        "--takeout", required=True, help="Takeout directory or archive member dir"
+    )
+    s.set_defaults(func=cmd_seed)
+
+    r = sub.add_parser("run", help="poll channels, select, render")
+    r.add_argument(
+        "--no-fetch", action="store_true", help="skip network; render from stored data"
+    )
+    r.add_argument(
+        "--more",
+        type=int,
+        default=0,
+        metavar="N",
+        help="top up beyond today's target by N items",
+    )
+    r.set_defaults(func=cmd_run)
+
+    st = sub.add_parser("stats", help="show database summary")
+    st.set_defaults(func=cmd_stats)
+
+    ex = sub.add_parser(
+        "export-subs", help="write a subscriptions CSV of never-watched channels"
+    )
+    ex.add_argument(
+        "--out",
+        default="~/.local/share/freshfeed/out/discovery-subscriptions.csv",
+        help="output CSV path",
+    )
+    ex.set_defaults(func=cmd_export_subs)
+
+    dc = sub.add_parser("discover", help="run the query buckets now")
+    dc.set_defaults(func=cmd_discover)
+
+    di = sub.add_parser("dismiss", help="never offer this video again")
+    di.add_argument("video", help="video id or URL")
+    di.add_argument("--reason", default=None)
+    di.set_defaults(func=cmd_dismiss)
+
+    dch = sub.add_parser(
+        "dismiss-channel", help="deactivate a channel and withdraw its videos"
+    )
+    dch.add_argument("channel", help="channel id or /channel/UC… URL")
+    dch.set_defaults(func=cmd_dismiss_channel)
+
+    td = sub.add_parser("today", help="list today's items with ids")
+    td.add_argument("--day", default=None)
+    td.set_defaults(func=cmd_today)
+
+    sb = sub.add_parser(
+        "subscribe", help="add never-watched channels to FreeTube profiles"
+    )
+    sb.add_argument("--force", action="store_true")
+    sb.set_defaults(func=cmd_subscribe)
+
+    v = sub.add_parser("verify", help="check the hard guarantees")
+    v.set_defaults(func=cmd_verify)
+
+    pu = sub.add_parser("push", help="add today's picks as a FreeTube playlist")
+    pu.add_argument("--day", help="YYYY-MM-DD (default: today)")
+    pu.add_argument(
+        "--db",
+        help="path to FreeTube playlists.db (default: ~/.config/FreeTube/playlists.db)",
+    )
+    pu.add_argument("--name", default="FreshFeed", help="playlist name prefix")
+    pu.add_argument(
+        "--keep", type=int, default=7, help="keep this many daily playlists"
+    )
+    pu.add_argument("--dry-run", action="store_true")
+    pu.add_argument(
+        "--force", action="store_true", help="write even if FreeTube is running"
+    )
+    pu.set_defaults(func=cmd_push)
+
+    a = sub.add_parser("add-channel", help="add a channel by UC… id")
+    a.add_argument("url")
+    a.set_defaults(func=cmd_add_channel)
+
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        return args.func(args)
+    except KeyboardInterrupt:
+        return 130
+    except (sqlite3.Error, OSError, ValueError) as exc:
+        print(f"fatal: {exc}", file=sys.stderr)
+        return 1

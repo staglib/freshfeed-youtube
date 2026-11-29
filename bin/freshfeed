@@ -1,0 +1,5 @@
+#!/bin/sh
+# Run FreshFeed from anywhere.
+set -eu
+cd "$(dirname "$0")/.." || exit 1
+exec python3 -m freshfeed "$@"

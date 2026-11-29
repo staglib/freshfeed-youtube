@@ -1,0 +1,13 @@
+[Unit]
+Description=FreshFeed daily run
+Documentation=file://%h/Documents/opencode-projects/freshfeed-youtube/README.md
+After=network-online.target
+Wants=network-online.target
+
+# Install contract: if the project folder moves, update WorkingDirectory here.
+[Service]
+Type=oneshot
+WorkingDirectory=%h/Documents/opencode-projects/freshfeed-youtube
+ExecStart=/usr/bin/python3 -m freshfeed run
+TimeoutStartSec=15min
+Nice=10

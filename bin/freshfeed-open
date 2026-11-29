@@ -1,0 +1,22 @@
+#!/bin/sh
+# Push today's FreshFeed playlist, verify it landed, then open FreeTube.
+#
+# Order matters: FreeTube rewrites playlists.db from memory, so the playlist has
+# to exist on disk before the app starts. If FreeTube is already running the push
+# is refused harmlessly and the app is simply focused.
+set -u
+
+PROJECT="$(cd "$(dirname "$0")/.." && pwd)"
+LOG="$HOME/.local/state/freshfeed/push.log"
+
+if [ -d "$PROJECT" ]; then
+    mkdir -p "$(dirname "$LOG")"
+    cd "$PROJECT" || exit 1
+    {
+        echo "--- $(date -Is)"
+        timeout 25 python3 -m freshfeed push
+        echo "exit=$?"
+    } >>"$LOG" 2>&1 || true
+fi
+
+exec freetube "$@"

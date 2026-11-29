@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily FreshFeed run at 06:30
+
+[Timer]
+OnCalendar=*-*-* 06:30:00
+Persistent=true
+RandomizedDelaySec=600
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target
