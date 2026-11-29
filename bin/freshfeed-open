@@ -19,4 +19,6 @@ if [ -d "$PROJECT" ]; then
     } >>"$LOG" 2>&1 || true
 fi
 
-exec freetube "$@"
+# --remote-debugging-port=0 gives the telemetry sidecar a loopback port to
+# attach to (Chromium writes the chosen port to DevToolsActivePort).
+exec freetube --remote-debugging-port=0 "$@"
