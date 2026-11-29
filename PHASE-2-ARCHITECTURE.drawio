@@ -2,84 +2,72 @@
   <diagram id="ua5gs1s9-y8rn" name="Page-1">
     <mxGraphModel dx="2769" dy="1085" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="850" pageHeight="1100" math="0" shadow="0">
       <root>
-        <mxCell id="0" />
-        <mxCell id="1" parent="0" />
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
         <mxCell id="title" parent="1" style="text;fontSize=15;align=left;whiteSpace=wrap;html=1;" value="&lt;b&gt;FreshFeed — Phase 2 architecture&lt;/b&gt;" vertex="1">
-          <mxGeometry height="30" width="520" x="40" y="15" as="geometry" />
+          <mxGeometry height="30" width="520" x="40" y="15" as="geometry"/>
         </mxCell>
-        <mxCell id="s" parent="1" style="rounded=0;fillColor=#f5f5f5;strokeColor=#8c8c8c;fontSize=11;whiteSpace=wrap;html=1;" value="Sources&lt;br&gt;Takeout history + search&lt;br&gt;FreeTube history / cache&lt;br&gt;YouTube search · next · RSS" vertex="1">
-          <mxGeometry height="95" width="150" x="40" y="55" as="geometry" />
-        </mxCell>
+        <mxCell id="s" value="Sources&lt;br&gt;Takeout history + search&lt;br&gt;FreeTube history / cache&lt;br&gt;rss · cache · discover · related" style="rounded=0;fillColor=#f5f5f5;strokeColor=#8c8c8c;fontSize=11;whiteSpace=wrap;html=1;" vertex="1" parent="1"><mxGeometry x="40" y="55" width="150" height="95" as="geometry"/></mxCell>
         <mxCell id="corpus" parent="1" style="rounded=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;whiteSpace=wrap;html=1;" value="&lt;b&gt;corpus.py&lt;/b&gt;&lt;br&gt;TF-IDF index&lt;br&gt;affinity + percentile&lt;br&gt;cut-offs" vertex="1">
-          <mxGeometry height="95" width="160" x="269" y="55" as="geometry" />
+          <mxGeometry height="95" width="160" x="269" y="55" as="geometry"/>
         </mxCell>
         <mxCell id="queries" parent="1" style="rounded=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;whiteSpace=wrap;html=1;" value="&lt;b&gt;queries.py&lt;/b&gt;&lt;br&gt;depth · bridge · probe&lt;br&gt;≤ 24 per run" vertex="1">
-          <mxGeometry height="95" width="155" x="474" y="55" as="geometry" />
+          <mxGeometry height="95" width="155" x="474" y="55" as="geometry"/>
         </mxCell>
         <mxCell id="collect" parent="1" style="rounded=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;whiteSpace=wrap;html=1;" value="&lt;b&gt;collect&lt;/b&gt;&lt;br&gt;RSS · search&lt;br&gt;next · cache" vertex="1">
-          <mxGeometry height="95" width="140" x="674" y="55" as="geometry" />
+          <mxGeometry height="95" width="140" x="674" y="55" as="geometry"/>
         </mxCell>
         <mxCell id="videos" parent="1" style="shape=cylinder3;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;whiteSpace=wrap;html=1;" value="videos (SQLite)&lt;br&gt;affinity&lt;br&gt;band · bucket" vertex="1">
-          <mxGeometry height="90" width="140" x="674" y="265" as="geometry" />
+          <mxGeometry height="90" width="140" x="674" y="265" as="geometry"/>
         </mxCell>
-        <mxCell id="bands" parent="1" style="rounded=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;whiteSpace=wrap;html=1;" value="&lt;b&gt;bands.py&lt;/b&gt; ledger&lt;br&gt;30 / 12 / 8 · floor 10&lt;br&gt;pool A ≥ 50%" vertex="1">
-          <mxGeometry height="90" width="180" x="464" y="265" as="geometry" />
-        </mxCell>
+        <mxCell id="bands" value="&lt;b&gt;bands.py&lt;/b&gt; ledger&lt;br&gt;30 / 12 / 8 · novel cap 12&lt;br&gt;floor 10 · pool A ≥ 50%" style="rounded=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;whiteSpace=wrap;html=1;" vertex="1" parent="1"><mxGeometry x="430" y="265" width="180" height="90" as="geometry"/></mxCell>
         <mxCell id="render" parent="1" style="rounded=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;whiteSpace=wrap;html=1;" value="&lt;b&gt;render + push&lt;/b&gt;&lt;br&gt;today.html · latest.json&lt;br&gt;FreeTube playlist 50" vertex="1">
-          <mxGeometry height="90" width="185" x="210" y="265" as="geometry" />
+          <mxGeometry height="90" width="185" x="210" y="265" as="geometry"/>
         </mxCell>
         <mxCell id="app" parent="1" style="rounded=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;whiteSpace=wrap;html=1;" value="FreeTube app&lt;br&gt;CDP port 0&lt;br&gt;(loopback only)" vertex="1">
-          <mxGeometry height="85" width="170" x="40" y="440" as="geometry" />
+          <mxGeometry height="85" width="170" x="40" y="440" as="geometry"/>
         </mxCell>
         <mxCell id="tele" parent="1" style="rounded=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;whiteSpace=wrap;html=1;" value="&lt;b&gt;telemetry.py&lt;/b&gt;&lt;br&gt;1 Hz sampling&lt;br&gt;seeks · pauses" vertex="1">
-          <mxGeometry height="85" width="165" x="289" y="440" as="geometry" />
+          <mxGeometry height="85" width="165" x="289" y="440" as="geometry"/>
         </mxCell>
         <mxCell id="sess" parent="1" style="shape=cylinder3;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;whiteSpace=wrap;html=1;" value="watch_sessions&lt;br&gt;played_s · coverage_s&lt;br&gt;attention" vertex="1">
-          <mxGeometry height="85" width="175" x="499" y="440" as="geometry" />
+          <mxGeometry height="85" width="175" x="499" y="440" as="geometry"/>
         </mxCell>
         <mxCell id="e1" edge="1" parent="1" source="s" style="edgeStyle=orthogonalEdgeStyle;fontSize=10;entryX=0;entryY=0.5;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;" target="corpus" value="titles, searches">
-          <mxGeometry relative="1" as="geometry" />
+          <mxGeometry relative="1" as="geometry"/>
         </mxCell>
         <mxCell id="e2" edge="1" parent="1" source="corpus" style="edgeStyle=orthogonalEdgeStyle;fontSize=10;exitX=1;exitY=0.5;entryX=0;entryY=0.5;html=1;" target="queries" value="keyphrases">
-          <mxGeometry relative="1" as="geometry" />
+          <mxGeometry relative="1" as="geometry"/>
         </mxCell>
         <mxCell id="e3" edge="1" parent="1" source="queries" style="edgeStyle=orthogonalEdgeStyle;fontSize=10;exitX=1;exitY=0.5;entryX=0;entryY=0.5;html=1;" target="collect" value="queries">
-          <mxGeometry relative="1" as="geometry" />
+          <mxGeometry relative="1" as="geometry"/>
         </mxCell>
         <mxCell id="e4" edge="1" parent="1" source="s" style="edgeStyle=orthogonalEdgeStyle;fontSize=10;exitX=0.5;exitY=1;entryX=0.5;entryY=1;html=1;" target="collect" value="rss · youtubei">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
-              <mxPoint x="115" y="200" />
-              <mxPoint x="744" y="200" />
+              <mxPoint x="115" y="200"/>
+              <mxPoint x="744" y="200"/>
             </Array>
           </mxGeometry>
         </mxCell>
         <mxCell id="e5" edge="1" parent="1" source="collect" style="edgeStyle=orthogonalEdgeStyle;fontSize=10;exitX=0.75;exitY=1;entryX=0.75;entryY=0;html=1;" target="videos" value="candidates">
-          <mxGeometry relative="1" as="geometry" />
+          <mxGeometry relative="1" as="geometry"/>
         </mxCell>
         <mxCell id="e6" edge="1" parent="1" source="videos" style="edgeStyle=orthogonalEdgeStyle;fontSize=10;exitX=0;exitY=0.5;entryX=1;entryY=0.5;html=1;" target="bands" value="ranked pool">
-          <mxGeometry relative="1" as="geometry" />
+          <mxGeometry relative="1" as="geometry"/>
         </mxCell>
         <mxCell id="e7" edge="1" parent="1" source="bands" style="edgeStyle=orthogonalEdgeStyle;fontSize=10;exitX=0;exitY=0.5;entryX=1;entryY=0.5;html=1;" target="render" value="50 items">
-          <mxGeometry relative="1" as="geometry" />
+          <mxGeometry relative="1" as="geometry"/>
         </mxCell>
         <mxCell id="e8" edge="1" parent="1" source="app" style="edgeStyle=orthogonalEdgeStyle;fontSize=10;exitX=1;exitY=0.5;entryX=0;entryY=0.5;html=1;" target="tele" value="playback state">
-          <mxGeometry relative="1" as="geometry" />
+          <mxGeometry relative="1" as="geometry"/>
         </mxCell>
         <mxCell id="e9" edge="1" parent="1" source="tele" style="edgeStyle=orthogonalEdgeStyle;fontSize=10;exitX=1;exitY=0.5;entryX=0;entryY=0.5;html=1;" target="sess" value="sessions">
-          <mxGeometry relative="1" as="geometry" />
+          <mxGeometry relative="1" as="geometry"/>
         </mxCell>
-        <mxCell id="e10" edge="1" parent="1" source="sess" style="edgeStyle=orthogonalEdgeStyle;dashed=1;strokeColor=#82b366;fontSize=10;exitX=1;exitY=0.35;entryX=0.43;entryY=1;html=1;" target="videos" value="watched&lt;br&gt;origin=telemetry">
-          <mxGeometry relative="1" as="geometry">
-            <Array as="points">
-              <mxPoint x="734" y="470" />
-            </Array>
-          </mxGeometry>
-        </mxCell>
-        <mxCell id="legend" parent="1" style="text;fontSize=10;align=left;fontColor=#666666;whiteSpace=wrap;html=1;" value="green = new in Phase 2 · blue = existing · dashed = data/feedback path" vertex="1">
-          <mxGeometry height="25" width="520" x="40" y="545" as="geometry" />
-        </mxCell>
-      </root>
+        <mxCell id="e10" value="watched&lt;br&gt;origin=telemetry" style="edgeStyle=orthogonalEdgeStyle;dashed=1;strokeColor=#82b366;fontSize=10;exitX=1;exitY=0.5;entryX=1;entryY=0.5;html=1;" edge="1" parent="1" source="sess" target="videos"><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="795" y="482"/><mxPoint x="795" y="310"/></Array></mxGeometry></mxCell>
+        <mxCell id="legend" value="green = new in Phase 2 · blue = existing · dashed = data/feedback path" style="text;fontSize=10;align=left;fontColor=#666666;whiteSpace=wrap;html=1;" vertex="1" parent="1"><mxGeometry x="40" y="572" width="520" height="20" as="geometry"/></mxCell>
+      <mxCell id="expand" value="&lt;b&gt;expand.py&lt;/b&gt;&lt;br&gt;next · unseen channel&lt;br&gt;seeds: adjacent band" style="rounded=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;whiteSpace=wrap;html=1;" vertex="1" parent="1"><mxGeometry x="645" y="380" width="130" height="55" as="geometry"/></mxCell><mxCell id="e11" value="related" style="edgeStyle=orthogonalEdgeStyle;fontSize=10;exitX=0.5;exitY=0;entryX=0.57;entryY=1;html=1;" edge="1" parent="1" source="expand" target="videos"><mxGeometry relative="1" as="geometry"/></mxCell><mxCell id="note" value="monitoring: &lt;b&gt;verify&lt;/b&gt; V5–V9 + weekly &lt;b&gt;report&lt;/b&gt; — read-only over videos + watch_sessions" style="text;fontSize=10;align=left;fontColor=#444444;whiteSpace=wrap;html=1;" vertex="1" parent="1"><mxGeometry x="40" y="548" width="600" height="20" as="geometry"/></mxCell></root>
     </mxGraphModel>
   </diagram>
 </mxfile>

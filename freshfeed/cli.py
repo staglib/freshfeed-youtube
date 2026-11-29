@@ -13,7 +13,20 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import __version__, config, db, discover, freetube, render, rss, select, takeout
+from . import (
+    __version__,
+    bands,
+    config,
+    corpus,
+    db,
+    discover,
+    freetube,
+    queries,
+    render,
+    rss,
+    select,
+    takeout,
+)
 
 
 def _connect(cfg: config.Config) -> sqlite3.Connection:
@@ -35,6 +48,13 @@ def cmd_seed(args: argparse.Namespace) -> int:
     if history is None:
         print(f"no watch-history.(json|html) under {root}", file=sys.stderr)
         return 2
+
+    search_file = takeout.find_search_history(root)
+    searches = 0
+    if search_file:
+        for query, when in takeout.iter_searches(search_file):
+            db.add_search(conn, query, when.isoformat() if when else None, "takeout")
+            searches += 1
 
     events = 0
     ids = 0
@@ -119,6 +139,7 @@ def cmd_seed(args: argparse.Namespace) -> int:
     print(f"history file      {history.name}")
     print(f"events            {events:,}")
     print(f"video ids         {ids:,}")
+    print(f"searches          {searches:,}")
     print(f"channels watched  {len(counts):,}")
     print(f"subscriptions     {len(subs):,}")
     print(f"channels total    {total:,}  ({active_n:,} active, polled in rotation)")
@@ -138,12 +159,30 @@ def _poll_one(cid: str, cfg: config.Config):
     return feed
 
 
+def _discovery_specs(cfg: config.Config, conn: sqlite3.Connection, corp=None):
+    """The query specs for this run: generated from the corpus, or the pinned buckets."""
+    if cfg.discover.generated:
+        pool = [
+            r["title"]
+            for r in conn.execute("SELECT title FROM videos WHERE title IS NOT NULL")
+        ]
+        return queries.generate(corp, pool, cfg)
+    return [
+        discover.QuerySpec(
+            query=b.query,
+            bucket=b.name,
+            bucket_kind="pinned",
+            date_range=cfg.discover_range,
+        )
+        for b in cfg.buckets
+    ]
+
+
 def _ingest_discovery(
-    conn: sqlite3.Connection, cfg: config.Config
+    conn: sqlite3.Connection, cfg: config.Config, corp=None
 ) -> tuple[int, int, list[str]]:
-    found, errors = discover.discover(
-        cfg.buckets, cfg.discover_range, cfg.request_delay
-    )
+    specs = _discovery_specs(cfg, conn, corp)
+    found, errors = discover.discover(specs, cfg.request_delay)
     kept = 0
     for item in found:
         if not item.channel_id:
@@ -173,6 +212,7 @@ def _ingest_discovery(
             None,
             "discover",
             item.bucket,
+            bucket_kind=item.bucket_kind,
         ):
             kept += 1
 
@@ -206,12 +246,46 @@ def _ingest_discovery(
     return len(found), kept, errors
 
 
+def _ingest_freetube_cache(conn: sqlite3.Connection, cfg: config.Config) -> int:
+    """Ingest FreeTube's subscription cache (read-only, no network).
+
+    Unknown videos are stored with ``source='freetube_cache'`` and are never
+    mapped to a discovery bucket (they are the same channels, not new ones).
+    """
+    kept = 0
+    for v in freetube.iter_subscription_cache():
+        if not v.channel_id:
+            continue
+        db.upsert_channel(
+            conn, v.channel_id, name=v.channel_name, origin="freetube_cache", active=0
+        )
+        if db.upsert_video(
+            conn,
+            v.video_id,
+            v.channel_id,
+            v.title,
+            v.published_at,
+            v.is_short,
+            v.views,
+            "freetube_cache",
+        ):
+            kept += 1
+    return kept
+
+
 def cmd_discover(args: argparse.Namespace) -> int:
     cfg = config.load(args.config)
     conn = _connect(cfg)
-    found, kept, errors = _ingest_discovery(conn, cfg)
+    corp = None
+    if cfg.discover.generated:
+        corp = corpus.load_corpus(conn, cfg.path(cfg.db_path))
+    found, kept, errors = _ingest_discovery(conn, cfg, corp)
     conn.commit()
-    print(f"buckets    {len(cfg.buckets)}")
+    if cfg.discover.generated:
+        n = len(_discovery_specs(cfg, conn, corp))
+        print(f"queries    {n} generated")
+    else:
+        print(f"buckets    {len(cfg.buckets)}")
     print(f"found      {found}")
     print(f"new videos {kept}")
     if errors:
@@ -234,6 +308,10 @@ def cmd_run(args: argparse.Namespace) -> int:
     now = datetime.now(timezone.utc)
     today = db.local_day()
 
+    corp = None
+    if cfg.bands.enabled or cfg.discover.generated:
+        corp = corpus.load_corpus(conn, cfg.path(cfg.db_path))
+
     rows = conn.execute(
         """
         SELECT channel_id FROM channels
@@ -249,15 +327,20 @@ def cmd_run(args: argparse.Namespace) -> int:
     failures: list[str] = []
     rate_limited = False
     discovered = 0
+    if not args.no_fetch:
+        cache_kept = _ingest_freetube_cache(conn, cfg)
+        if cache_kept:
+            print(f"freetube cache  {cache_kept} new")
     if not args.no_fetch and cfg.discover_enabled:
-        discovered, new_from_search, disc_errors = _ingest_discovery(conn, cfg)
+        discovered, new_from_search, disc_errors = _ingest_discovery(conn, cfg, corp)
+        n_queries = len(_discovery_specs(cfg, conn, corp))
         print(
-            f"discover   {discovered} results from {len(cfg.buckets)} buckets, "
+            f"discover   {discovered} results from {n_queries} queries, "
             f"{new_from_search} new"
         )
         if disc_errors:
             print(
-                f"discover   {len(disc_errors)} buckets failed: "
+                f"discover   {len(disc_errors)} queries failed: "
                 f"{', '.join(disc_errors[:4])}",
                 file=sys.stderr,
             )
@@ -331,11 +414,20 @@ def cmd_run(args: argparse.Namespace) -> int:
     ).fetchone()[0]
     gap = max(0, cfg.target_items + args.more - already)
 
-    sel = select.select(conn, cfg, now, target=gap, day=today) if gap > 0 else None
-    if sel:
-        select.mark_served(conn, sel.items, today)
-        db.set_rule(conn, f"warn:{today}", json.dumps(sel.warnings))
-        conn.commit()
+    sel = None
+    if gap > 0:
+        if cfg.bands.enabled:
+            sel = bands.select(conn, cfg, corp, now, day=today, target=gap)
+            if sel and sel.items:
+                bands.mark_served(conn, sel, today)
+                db.set_rule(conn, f"warn:{today}", json.dumps(sel.warnings))
+                conn.commit()
+        else:
+            sel = select.select(conn, cfg, now, target=gap, day=today)
+            if sel:
+                select.mark_served(conn, sel.items, today)
+                db.set_rule(conn, f"warn:{today}", json.dumps(sel.warnings))
+                conn.commit()
 
     # Render the whole day, not just this run, so a second run tops up rather
     # than replacing the page.
@@ -647,6 +739,43 @@ def cmd_stats(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_queries(args: argparse.Namespace) -> int:
+    cfg = config.load(args.config)
+    conn = _connect(cfg)
+    corp = corpus.load_corpus(conn, cfg.path(cfg.db_path))
+    pool = [
+        r["title"]
+        for r in conn.execute("SELECT title FROM videos WHERE title IS NOT NULL")
+    ]
+    qs = queries.generate(corp, pool, cfg)
+    for q in qs:
+        if args.explain:
+            print(q.explain())
+        else:
+            print(f"{q.family:<7} {q.bucket:<28} {q.query}")
+    print(f"\n{len(qs)} queries")
+    return 0
+
+
+def cmd_affinity(args: argparse.Namespace) -> int:
+    cfg = config.load(args.config)
+    conn = _connect(cfg)
+    corp = corpus.load_corpus(conn, cfg.path(cfg.db_path), rebuild=args.rebuild)
+    now = datetime.now(timezone.utc)
+    day = db.local_day()
+    rows = bands.candidates(conn, cfg, now, day)
+    affs = [
+        r.affinity if r.affinity is not None else corp.affinity(r.title) for r in rows
+    ]
+    thr = corpus.thresholds(affs, cfg.bands.depth_clamp, cfg.bands.novel_clamp)
+    print(f"corpus      {corp.N} documents, {len(corp.vocab)} terms")
+    print(f"candidates  {len(rows)}")
+    print(f"depth_min   {thr.depth_min:.3f}")
+    print(f"novel_max   {thr.novel_max:.3f}")
+    print(f"weak_supply {thr.weak_supply}")
+    return 0
+
+
 def cmd_add_channel(args: argparse.Namespace) -> int:
     cfg = config.load(args.config)
     conn = _connect(cfg)
@@ -712,6 +841,18 @@ def build_parser() -> argparse.ArgumentParser:
     dc = sub.add_parser("discover", help="run the query buckets now")
     dc.set_defaults(func=cmd_discover)
 
+    q = sub.add_parser("queries", help="print the day's generated search queries")
+    q.add_argument("--explain", action="store_true", help="show provenance per query")
+    q.set_defaults(func=cmd_queries)
+
+    af = sub.add_parser(
+        "affinity", help="build the corpus and print threshold decision"
+    )
+    af.add_argument(
+        "--rebuild", action="store_true", help="ignore the cache and rebuild"
+    )
+    af.set_defaults(func=cmd_affinity)
+
     di = sub.add_parser("dismiss", help="never offer this video again")
     di.add_argument("video", help="video id or URL")
     di.add_argument("--reason", default=None)
@@ -765,6 +906,9 @@ def main(argv: list[str] | None = None) -> int:
         return args.func(args)
     except KeyboardInterrupt:
         return 130
+    except config.ConfigError as exc:
+        print(f"fatal: {exc}", file=sys.stderr)
+        return 2
     except (sqlite3.Error, OSError, ValueError) as exc:
         print(f"fatal: {exc}", file=sys.stderr)
         return 1

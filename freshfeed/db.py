@@ -39,11 +39,21 @@ CREATE TABLE IF NOT EXISTS videos (
   first_seen   TEXT NOT NULL,
   served_on    TEXT,
   served_pool  TEXT,
-  dismissed    INTEGER DEFAULT 0
+  dismissed    INTEGER DEFAULT 0,
+  affinity     REAL,
+  band         TEXT,
+  bucket_kind  TEXT,
+  date_source  TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_videos_channel ON videos(channel_id);
 CREATE INDEX IF NOT EXISTS idx_videos_served  ON videos(served_on);
+
+CREATE TABLE IF NOT EXISTS searches (
+  query  TEXT NOT NULL,
+  ts     TEXT,
+  source TEXT
+);
 
 CREATE TABLE IF NOT EXISTS watched (
   video_id   TEXT PRIMARY KEY,
@@ -101,6 +111,14 @@ def _migrate(conn: sqlite3.Connection) -> None:
     vcols = {row["name"] for row in conn.execute("PRAGMA table_info(videos)")}
     if "served_pool" not in vcols:
         conn.execute("ALTER TABLE videos ADD COLUMN served_pool TEXT")
+    for name, decl in (
+        ("affinity", "REAL"),
+        ("band", "TEXT"),
+        ("bucket_kind", "TEXT"),
+        ("date_source", "TEXT"),
+    ):
+        if name not in vcols:
+            conn.execute(f"ALTER TABLE videos ADD COLUMN {name} {decl}")
     ccols = {row["name"] for row in conn.execute("PRAGMA table_info(channels)")}
     if "subscribed" not in ccols:
         conn.execute("ALTER TABLE channels ADD COLUMN subscribed INTEGER DEFAULT 0")
@@ -173,14 +191,24 @@ def upsert_video(
     views: int | None,
     source: str,
     bucket: str | None = None,
+    bucket_kind: str | None = None,
+    date_source: str | None = None,
 ) -> bool:
-    """Insert a video if new. Returns True when a row was added."""
+    """Insert a video if new. Returns True when a row was added.
+
+    `date_source` records which timestamp ranked the row (`published` or
+    `first_seen`); it defaults from whether `published_at` is present so
+    discovery rows with no parseable age are admitted via `first_seen` instead of
+    being dropped.
+    """
+    if date_source is None:
+        date_source = "published" if published_at else "first_seen"
     fp = f"{channel_id}|{title.strip().lower()}"
     cur = conn.execute(
         """INSERT OR IGNORE INTO videos
            (video_id, channel_id, title, published_at, is_short, views, source,
-            bucket, content_fp, first_seen)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            bucket, bucket_kind, date_source, content_fp, first_seen)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             video_id,
             channel_id,
@@ -190,11 +218,30 @@ def upsert_video(
             views,
             source,
             bucket,
+            bucket_kind,
+            date_source,
             fp,
             utcnow(),
         ),
     )
     return cur.rowcount > 0
+
+
+def add_search(
+    conn: sqlite3.Connection, query: str, ts: str | None, source: str
+) -> None:
+    """Record a Takeout search-history entry, deduplicated on (query, ts)."""
+    if not query or not query.strip():
+        return
+    query = query.strip()
+    row = conn.execute(
+        "SELECT 1 FROM searches WHERE query = ? AND ts IS ?", (query, ts)
+    ).fetchone()
+    if row is None:
+        conn.execute(
+            "INSERT INTO searches (query, ts, source) VALUES (?, ?, ?)",
+            (query, ts, source),
+        )
 
 
 def add_watched(

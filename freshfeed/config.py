@@ -20,6 +20,48 @@ class Bucket:
 
 
 @dataclass
+class BandsConfig:
+    enabled: bool = True
+    depth: int = 30
+    adjacent: int = 12
+    novel: int = 8
+    novel_enabled: bool = False
+    discovery_floor: int = 10
+    pool_a_min_pct: float = 0.5
+    per_query_week_cap: float = 0.35
+    depth_clamp: tuple[float, float] = (0.20, 0.60)
+    novel_clamp: tuple[float, float] = (0.05, 0.25)
+
+
+@dataclass
+class DiscoverConfig:
+    generated: bool = True
+    max_queries: int = 24
+    min_depth_queries: int = 6
+    min_bridge_queries: int = 6
+    min_probe_queries: int = 4
+    gl_pool: list[str] = field(default_factory=lambda: ["US", "DE", "JP", "BR"])
+    last_hour_slices: int = 2
+
+
+@dataclass
+class ExpandConfig:
+    enabled: bool = True
+    seeds: int = 20
+    max_candidates: int = 400
+    require_unseen_channel: bool = True
+
+
+@dataclass
+class TelemetryConfig:
+    enabled: bool = True
+    sample_ms: int = 1000
+    min_session_s: int = 5
+    count_as_watched_s: int = 30
+    count_as_watched_frac: float = 0.5
+
+
+@dataclass
 class Config:
     target_items: int = 12
     max_per_channel: int = 1
@@ -42,6 +84,10 @@ class Config:
     db_path: str = "~/.local/state/freshfeed/feed.db"
     config_path: str = "~/.config/freshfeed/config.toml"
     buckets: list[Bucket] = field(default_factory=list)
+    bands: BandsConfig = field(default_factory=BandsConfig)
+    discover: DiscoverConfig = field(default_factory=DiscoverConfig)
+    expand: ExpandConfig = field(default_factory=ExpandConfig)
+    telemetry: TelemetryConfig = field(default_factory=TelemetryConfig)
 
     def path(self, value: str) -> Path:
         return Path(os.path.expanduser(value))
@@ -116,10 +162,31 @@ query = "music production breakdown"
 """
 
 
+DEFAULT_CONFIG_PATH = "~/.config/freshfeed/config.toml"
+
+
+class ConfigError(RuntimeError):
+    """A configuration path was given explicitly but could not be used."""
+
+
+def _pair(value) -> tuple[float, float]:
+    """Normalise a TOML array or tuple into a (lo, hi) float pair."""
+    if isinstance(value, (list, tuple)) and len(value) == 2:
+        return (float(value[0]), float(value[1]))
+    return (0.0, 0.0)
+
+
 def load(path: str | None = None) -> Config:
-    """Load config, writing a default file when none exists."""
-    cfg_path = Path(os.path.expanduser(path or "~/.config/freshfeed/config.toml"))
+    """Load config, writing a default file only when no explicit path is given.
+
+    An explicit path that does not exist is an error: silently falling back to
+    the default file would point a caller at live state they did not ask for.
+    """
+    explicit = path is not None
+    cfg_path = Path(os.path.expanduser(path or DEFAULT_CONFIG_PATH))
     if not cfg_path.exists():
+        if explicit:
+            raise ConfigError(f"config file not found: {cfg_path}")
         cfg_path.parent.mkdir(parents=True, exist_ok=True)
         cfg_path.write_text(default_config_text(), encoding="utf-8")
 
@@ -129,6 +196,10 @@ def load(path: str | None = None) -> Config:
     api = raw.get("api", {})
     freetube = raw.get("freetube", {})
     output = raw.get("output", {})
+    discover_raw = raw.get("discover", {})
+    bands_raw = raw.get("bands", {})
+    expand_raw = raw.get("expand", {})
+    telemetry_raw = raw.get("telemetry", {})
 
     buckets = [
         Bucket(name=b.get("name", "untitled"), query=b.get("query", ""))
@@ -152,11 +223,47 @@ def load(path: str | None = None) -> Config:
         freetube_push=bool(freetube.get("push", False)),
         freetube_playlist=str(freetube.get("playlist", "FreshFeed")),
         freetube_keep=int(freetube.get("keep", 7)),
-        discover_enabled=bool(raw.get("discover", {}).get("enabled", True)),
-        discover_range=str(raw.get("discover", {}).get("date_range", "week")),
+        discover_enabled=bool(discover_raw.get("enabled", True)),
+        discover_range=str(discover_raw.get("date_range", "week")),
         output_dir=str(output.get("dir", "~/.local/share/freshfeed/out")),
         db_path=str(output.get("db_path", "~/.local/state/freshfeed/feed.db")),
         config_path=str(cfg_path),
         buckets=buckets,
+        bands=BandsConfig(
+            enabled=bool(bands_raw.get("enabled", True)),
+            depth=int(bands_raw.get("depth", 30)),
+            adjacent=int(bands_raw.get("adjacent", 12)),
+            novel=int(bands_raw.get("novel", 8)),
+            novel_enabled=bool(bands_raw.get("novel_enabled", False)),
+            discovery_floor=int(bands_raw.get("discovery_floor", 10)),
+            pool_a_min_pct=float(bands_raw.get("pool_a_min_pct", 0.5)),
+            per_query_week_cap=float(bands_raw.get("per_query_week_cap", 0.35)),
+            depth_clamp=_pair(bands_raw.get("depth_clamp", (0.20, 0.60))),
+            novel_clamp=_pair(bands_raw.get("novel_clamp", (0.05, 0.25))),
+        ),
+        discover=DiscoverConfig(
+            generated=bool(discover_raw.get("generated", True)),
+            max_queries=int(discover_raw.get("max_queries", 24)),
+            min_depth_queries=int(discover_raw.get("min_depth_queries", 6)),
+            min_bridge_queries=int(discover_raw.get("min_bridge_queries", 6)),
+            min_probe_queries=int(discover_raw.get("min_probe_queries", 4)),
+            gl_pool=list(discover_raw.get("gl_pool", ["US", "DE", "JP", "BR"])),
+            last_hour_slices=int(discover_raw.get("last_hour_slices", 2)),
+        ),
+        expand=ExpandConfig(
+            enabled=bool(expand_raw.get("enabled", True)),
+            seeds=int(expand_raw.get("seeds", 20)),
+            max_candidates=int(expand_raw.get("max_candidates", 400)),
+            require_unseen_channel=bool(expand_raw.get("require_unseen_channel", True)),
+        ),
+        telemetry=TelemetryConfig(
+            enabled=bool(telemetry_raw.get("enabled", True)),
+            sample_ms=int(telemetry_raw.get("sample_ms", 1000)),
+            min_session_s=int(telemetry_raw.get("min_session_s", 5)),
+            count_as_watched_s=int(telemetry_raw.get("count_as_watched_s", 30)),
+            count_as_watched_frac=float(
+                telemetry_raw.get("count_as_watched_frac", 0.5)
+            ),
+        ),
     )
     return cfg

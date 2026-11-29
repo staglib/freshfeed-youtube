@@ -13,11 +13,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import tempfile
 import time
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 PLAYLIST_PREFIX = "freshfeed-"
@@ -50,6 +51,73 @@ def default_db_path() -> Path:
 
 def default_profiles_path() -> Path:
     return Path(os.path.expanduser("~/.config/FreeTube/profiles.db"))
+
+
+def default_cache_path() -> Path:
+    return Path(os.path.expanduser("~/.config/FreeTube/subscription-cache.db"))
+
+
+@dataclass
+class CachedVideo:
+    video_id: str
+    channel_id: str
+    channel_name: str | None
+    title: str
+    published_at: str | None
+    is_short: int
+    views: int | None
+
+
+def iter_subscription_cache(path: Path | None = None):
+    """Read FreeTube's subscription cache (NeDB) read-only.
+
+    Yields one :class:`CachedVideo` per stored video.  The file is a private
+    format with no compatibility contract, so an absent or malformed file yields
+    nothing rather than raising.
+    """
+    p = path or default_cache_path()
+    if not p.exists():
+        return
+    with open(p, "r", encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                doc = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            channel_id = doc.get("_id") or ""
+            for v in doc.get("videos", []) or []:
+                if not isinstance(v, dict):
+                    continue
+                vid = v.get("videoId") or ""
+                if len(vid) != 11 or not re.fullmatch(r"[A-Za-z0-9_-]{11}", vid):
+                    continue
+                if v.get("isUpcoming") or v.get("isStation"):
+                    continue
+                published_at = None
+                published = v.get("published")
+                if isinstance(published, (int, float)):
+                    try:
+                        published_at = (
+                            datetime.fromtimestamp(published / 1000, tz=timezone.utc)
+                            .replace(microsecond=0)
+                            .isoformat()
+                        )
+                    except (OverflowError, OSError, ValueError):
+                        published_at = None
+                length = v.get("lengthSeconds") or 0
+                is_short = 1 if length and length <= 60 else 0
+                yield CachedVideo(
+                    video_id=vid,
+                    channel_id=channel_id,
+                    channel_name=v.get("author"),
+                    title=v.get("title") or "(untitled)",
+                    published_at=published_at,
+                    is_short=is_short,
+                    views=v.get("viewCount"),
+                )
 
 
 def push_subscriptions(

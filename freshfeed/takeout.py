@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import json
 import re
+import urllib.parse
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
@@ -289,3 +290,66 @@ def load_subscriptions(path: str | Path) -> list[Subscription]:
             if cid.startswith("UC") and len(cid) == 24:
                 out.append(Subscription(cid, (row.get("Channel Title") or "").strip()))
     return out
+
+
+SEARCH_Q = re.compile(r"search_query=([^&\"']+)")
+SEARCHED_FOR = re.compile(r"searched for\s+(.+)", re.I)
+
+
+def _decode_query(value: str) -> str:
+    return urllib.parse.unquote_plus(value.strip())
+
+
+def iter_searches_html(path: str | Path):
+    """Yield ``(query, when)`` from Takeout's search-history.html, streamed."""
+    parser = _CellParser()
+    with open(path, "r", encoding="utf-8", errors="replace") as fh:
+        while True:
+            chunk = fh.read(1 << 20)
+            if not chunk:
+                break
+            parser.feed(chunk)
+    parser.close()
+
+    for links, text in parser.cells:
+        query = None
+        for href in links:
+            match = SEARCH_Q.search(href)
+            if match:
+                query = _decode_query(match.group(1))
+                break
+        if not query:
+            match = SEARCHED_FOR.search(text)
+            if match:
+                query = match.group(1).strip()
+        if not query:
+            continue
+        yield (query, _parse_html_date(text))
+
+
+def iter_searches_json(path: str | Path):
+    """Yield ``(query, when)`` from Takeout's search-history.json."""
+    for obj in iter_json_array(path):
+        url = str(obj.get("titleUrl") or "")
+        match = SEARCH_Q.search(url)
+        if not match:
+            continue
+        query = _decode_query(match.group(1))
+        yield (query, _parse_iso(str(obj.get("time", ""))))
+
+
+def find_search_history(root: str | Path) -> Path | None:
+    hits = sorted(Path(root).rglob("search-history.html"))
+    if not hits:
+        hits = sorted(Path(root).rglob("search-history.json"))
+    return hits[0] if hits else None
+
+
+def iter_searches(path: str | Path):
+    """Dispatch search history on suffix."""
+    p = Path(path)
+    if p.suffix == ".json":
+        return iter_searches_json(p)
+    if p.suffix in (".html", ".htm"):
+        return iter_searches_html(p)
+    raise ValueError(f"unsupported search-history format: {p.suffix}")

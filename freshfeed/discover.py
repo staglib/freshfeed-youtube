@@ -47,6 +47,23 @@ class Found:
     published_at: str | None
     bucket: str
     is_short: int = 0
+    bucket_kind: str = "pinned"
+
+
+@dataclass
+class QuerySpec:
+    """One search query with its date/filter/region parameters.
+
+    ``params`` (a protobuf filter token) overrides ``date_range`` when set.
+    """
+
+    query: str
+    bucket: str
+    bucket_kind: str = "pinned"
+    date_range: str = "week"
+    params: str | None = None
+    gl: str = "CA"
+    hl: str = "en"
 
 
 def parse_age(text: str, now: datetime) -> str | None:
@@ -80,7 +97,10 @@ def parse_length(text: str) -> int | None:
 
 
 def parse_search(
-    payload: dict, bucket: str, now: datetime | None = None
+    payload: dict,
+    bucket: str,
+    now: datetime | None = None,
+    bucket_kind: str = "pinned",
 ) -> list[Found]:
     now = now or datetime.now(timezone.utc)
     renderers: list[dict] = []
@@ -111,6 +131,8 @@ def parse_search(
                 channel_id = browse
             if channel_id:
                 break
+        # Rows without a parseable age keep published_at = None; they are NOT
+        # invented, only ranked later by first_seen with date_source='first_seen'.
         published = parse_age(
             item.get("publishedTimeText", {}).get("simpleText", ""), now
         )
@@ -127,23 +149,31 @@ def parse_search(
                 published_at=published,
                 bucket=bucket,
                 is_short=is_short,
+                bucket_kind=bucket_kind,
             )
         )
     return found
 
 
-def search(query: str, date_range: str = "week", timeout: int = 20) -> dict:
+def search(
+    query: str,
+    date_range: str = "week",
+    params: str | None = None,
+    gl: str = "CA",
+    hl: str = "en",
+    timeout: int = 20,
+) -> dict:
     body = {
         "context": {
             "client": {
                 "clientName": "WEB",
                 "clientVersion": CLIENT_VERSION,
-                "hl": "en",
-                "gl": "CA",
+                "hl": hl,
+                "gl": gl,
             }
         },
         "query": query,
-        "params": DATE_PARAMS.get(date_range, DATE_PARAMS["week"]),
+        "params": params or DATE_PARAMS.get(date_range, DATE_PARAMS["week"]),
     }
     req = urllib.request.Request(
         f"{SEARCH_URL}?key={CLIENT_KEY}",
@@ -159,22 +189,29 @@ def search(query: str, date_range: str = "week", timeout: int = 20) -> dict:
         return json.loads(resp.read().decode("utf-8", "replace"))
 
 
-def discover(
-    buckets, date_range: str = "week", delay: float = 0.4
-) -> tuple[list[Found], list[str]]:
-    """Query every bucket once.
+def discover(specs, delay: float = 0.4) -> tuple[list[Found], list[str]]:
+    """Query every spec once, tolerating per-query date/params/region overrides.
 
-    One failed bucket must not stop the rest, but the failures are reported so
-    the run log can distinguish "nothing new" from "the source is broken".
+    A spec is any object carrying ``query``/``bucket`` attributes (a
+    ``QuerySpec`` or a generated ``queries.Query``); ``bucket_kind`` defaults to
+    ``pinned``.  One failed query must not stop the rest, but the failures are
+    reported so the run log can distinguish "nothing new" from "broken source".
     """
     out: list[Found] = []
     errors: list[str] = []
-    for index, bucket in enumerate(buckets):
+    for index, spec in enumerate(specs):
+        query = getattr(spec, "query", None)
+        bucket = getattr(spec, "bucket", None) or "query"
+        bucket_kind = getattr(spec, "bucket_kind", "pinned")
+        date_range = getattr(spec, "date_range", "week") or "week"
+        params = getattr(spec, "params", None)
+        gl = getattr(spec, "gl", "CA") or "CA"
+        hl = getattr(spec, "hl", "en") or "en"
         try:
-            payload = search(bucket.query, date_range)
-            out.extend(parse_search(payload, bucket.name))
+            payload = search(query, date_range, params=params, gl=gl, hl=hl)
+            out.extend(parse_search(payload, bucket, bucket_kind=bucket_kind))
         except Exception as exc:  # noqa: BLE001 - a failed query is an empty bucket
-            errors.append(f"{bucket.name}:{type(exc).__name__}")
-        if index < len(buckets) - 1:
+            errors.append(f"{bucket}:{type(exc).__name__}")
+        if index < len(specs) - 1:
             time.sleep(delay + random.uniform(0, delay / 2))
     return out, errors

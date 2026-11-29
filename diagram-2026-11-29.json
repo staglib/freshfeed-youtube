@@ -1,0 +1,179 @@
+{
+  "version": "32.0.2",
+  "pages": [
+    {
+      "id": "ua5gs1s9-y8rn",
+      "name": "Page-1",
+      "cells": [
+        {
+          "id": "1",
+          "type": "layer"
+        },
+        {
+          "id": "title",
+          "type": "node",
+          "parent": "1",
+          "label": "FreshFeed — Phase 2 architecture",
+          "html": "<b>FreshFeed — Phase 2 architecture</b>"
+        },
+        {
+          "id": "s",
+          "type": "node",
+          "parent": "1",
+          "label": "Sources\nTakeout history + search\nFreeTube history / cache\nYouTube search · next · RSS",
+          "html": "Sources<br>Takeout history + search<br>FreeTube history / cache<br>YouTube search · next · RSS"
+        },
+        {
+          "id": "corpus",
+          "type": "node",
+          "parent": "1",
+          "label": "corpus.py\nTF-IDF index\naffinity + percentile\ncut-offs",
+          "html": "<b>corpus.py</b><br>TF-IDF index<br>affinity + percentile<br>cut-offs"
+        },
+        {
+          "id": "queries",
+          "type": "node",
+          "parent": "1",
+          "label": "queries.py\ndepth · bridge · probe\n≤ 24 per run",
+          "html": "<b>queries.py</b><br>depth · bridge · probe<br>≤ 24 per run"
+        },
+        {
+          "id": "collect",
+          "type": "node",
+          "parent": "1",
+          "label": "collect\nRSS · search\nnext · cache",
+          "html": "<b>collect</b><br>RSS · search<br>next · cache"
+        },
+        {
+          "id": "videos",
+          "type": "node",
+          "parent": "1",
+          "label": "videos (SQLite)\naffinity\nband · bucket",
+          "html": "videos (SQLite)<br>affinity<br>band · bucket"
+        },
+        {
+          "id": "bands",
+          "type": "node",
+          "parent": "1",
+          "label": "bands.py ledger\n30 / 12 / 8 · floor 10\npool A ≥ 50%",
+          "html": "<b>bands.py</b> ledger<br>30 / 12 / 8 · floor 10<br>pool A ≥ 50%"
+        },
+        {
+          "id": "render",
+          "type": "node",
+          "parent": "1",
+          "label": "render + push\ntoday.html · latest.json\nFreeTube playlist 50",
+          "html": "<b>render + push</b><br>today.html · latest.json<br>FreeTube playlist 50"
+        },
+        {
+          "id": "app",
+          "type": "node",
+          "parent": "1",
+          "label": "FreeTube app\nCDP port 0\n(loopback only)",
+          "html": "FreeTube app<br>CDP port 0<br>(loopback only)"
+        },
+        {
+          "id": "tele",
+          "type": "node",
+          "parent": "1",
+          "label": "telemetry.py\n1 Hz sampling\nseeks · pauses",
+          "html": "<b>telemetry.py</b><br>1 Hz sampling<br>seeks · pauses"
+        },
+        {
+          "id": "sess",
+          "type": "node",
+          "parent": "1",
+          "label": "watch_sessions\nplayed_s · coverage_s\nattention",
+          "html": "watch_sessions<br>played_s · coverage_s<br>attention"
+        },
+        {
+          "id": "e1",
+          "type": "edge",
+          "parent": "1",
+          "source": "s",
+          "target": "corpus",
+          "label": "titles, searches"
+        },
+        {
+          "id": "e2",
+          "type": "edge",
+          "parent": "1",
+          "source": "corpus",
+          "target": "queries",
+          "label": "keyphrases"
+        },
+        {
+          "id": "e3",
+          "type": "edge",
+          "parent": "1",
+          "source": "queries",
+          "target": "collect",
+          "label": "queries"
+        },
+        {
+          "id": "e4",
+          "type": "edge",
+          "parent": "1",
+          "source": "s",
+          "target": "collect",
+          "label": "rss · youtubei"
+        },
+        {
+          "id": "e5",
+          "type": "edge",
+          "parent": "1",
+          "source": "collect",
+          "target": "videos",
+          "label": "candidates"
+        },
+        {
+          "id": "e6",
+          "type": "edge",
+          "parent": "1",
+          "source": "videos",
+          "target": "bands",
+          "label": "ranked pool"
+        },
+        {
+          "id": "e7",
+          "type": "edge",
+          "parent": "1",
+          "source": "bands",
+          "target": "render",
+          "label": "50 items"
+        },
+        {
+          "id": "e8",
+          "type": "edge",
+          "parent": "1",
+          "source": "app",
+          "target": "tele",
+          "label": "playback state"
+        },
+        {
+          "id": "e9",
+          "type": "edge",
+          "parent": "1",
+          "source": "tele",
+          "target": "sess",
+          "label": "sessions"
+        },
+        {
+          "id": "e10",
+          "type": "edge",
+          "parent": "1",
+          "source": "sess",
+          "target": "videos",
+          "label": "watched\norigin=telemetry",
+          "html": "watched<br>origin=telemetry"
+        },
+        {
+          "id": "legend",
+          "type": "node",
+          "parent": "1",
+          "label": "green = new in Phase 2 · blue = existing · dashed = data/feedback path"
+        }
+      ]
+    }
+  ]
+}
