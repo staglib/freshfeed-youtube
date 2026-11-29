@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
 import random
 import re
 import sqlite3
@@ -186,10 +187,13 @@ def _discovery_specs(cfg: config.Config, conn: sqlite3.Connection, corp=None):
 
 
 def _ingest_discovery(
-    conn: sqlite3.Connection, cfg: config.Config, corp=None
+    conn: sqlite3.Connection,
+    cfg: config.Config,
+    corp=None,
+    limiter: discover.YoutubeLimiter | None = None,
 ) -> tuple[int, int, list[str]]:
     specs = _discovery_specs(cfg, conn, corp)
-    found, errors = discover.discover(specs, cfg.request_delay)
+    found, errors = discover.discover(specs, limiter)
     kept = 0
     for item in found:
         if not item.channel_id:
@@ -337,12 +341,19 @@ def cmd_run(args: argparse.Namespace) -> int:
     failures: list[str] = []
     rate_limited = False
     discovered = 0
+    limiter = discover.YoutubeLimiter(
+        request_delay=cfg.discover.request_delay,
+        request_jitter=cfg.discover.request_jitter,
+        request_budget=cfg.discover.request_budget,
+    )
     if not args.no_fetch:
         cache_kept = _ingest_freetube_cache(conn, cfg)
         if cache_kept:
             print(f"freetube cache  {cache_kept} new")
     if not args.no_fetch and cfg.discover_enabled:
-        discovered, new_from_search, disc_errors = _ingest_discovery(conn, cfg, corp)
+        discovered, new_from_search, disc_errors = _ingest_discovery(
+            conn, cfg, corp, limiter=limiter
+        )
         n_queries = len(_discovery_specs(cfg, conn, corp))
         print(
             f"discover   {discovered} results from {n_queries} queries, "
@@ -355,7 +366,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
     if not args.no_fetch and cfg.expand.enabled:
-        result = expand.expand(conn, cfg, now=now)
+        result = expand.expand(conn, cfg, now=now, limiter=limiter)
         if result.kept:
             print(f"expand     {result.kept} related kept ({result.seeds} seeds)")
         if result.errors:
@@ -363,6 +374,13 @@ def cmd_run(args: argparse.Namespace) -> int:
                 f"expand     {len(result.errors)} seeds failed: "
                 f"{', '.join(result.errors[:4])}",
                 file=sys.stderr,
+            )
+            db.log_run(
+                conn,
+                "expand",
+                result.fetched,
+                result.kept,
+                f"{len(result.errors)} failed: {', '.join(result.errors[:4])}",
             )
     if args.no_fetch:
         print(f"skip fetch (--no-fetch): {len(targets)} channels would be polled")
@@ -1035,7 +1053,12 @@ def cmd_affinity(args: argparse.Namespace) -> int:
 def cmd_expand(args: argparse.Namespace) -> int:
     cfg = config.load(args.config)
     conn = _connect(cfg)
-    result = expand.expand(conn, cfg, dry_run=args.dry_run)
+    limiter = discover.YoutubeLimiter(
+        request_delay=cfg.discover.request_delay,
+        request_jitter=cfg.discover.request_jitter,
+        request_budget=cfg.discover.request_budget,
+    )
+    result = expand.expand(conn, cfg, dry_run=args.dry_run, limiter=limiter)
     if args.dry_run:
         print(f"seeds     {result.seeds}")
         print(f"fetched   {result.fetched}")
@@ -1047,7 +1070,75 @@ def cmd_expand(args: argparse.Namespace) -> int:
     print(f"kept      {result.kept}")
     if result.errors:
         print(f"failed    {len(result.errors)}: {', '.join(result.errors[:4])}")
+        db.log_run(
+            conn,
+            "expand",
+            result.fetched,
+            result.kept,
+            f"{len(result.errors)} failed: {', '.join(result.errors[:4])}",
+        )
+        conn.commit()
     return 0
+
+
+def cmd_play(args: argparse.Namespace) -> int:
+    """Queue today's items into an m3u and hand it to mpv.
+
+    FreeTube's own extractor is refused by YouTube (PoToken), so playback goes
+    through yt-dlp via mpv's ytdl hook.  This is also the lean-back path the
+    project always wanted: a local playlist, no recommendation surface.
+    """
+    import shutil
+    import subprocess
+
+    cfg = config.load(args.config)
+    conn = _connect(cfg)
+    day = args.day or db.local_day()
+    items = select_picks_or_bands(conn, cfg, day)
+    if not items:
+        print(f"nothing served on {day}", file=sys.stderr)
+        return 3
+    limit = args.limit or len(items)
+    picked = items[:limit]
+    out_dir = Path(cfg.output_dir).expanduser()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    m3u = out_dir / f"play-{day}.m3u"
+    lines = ["#EXTM3U"]
+    for pick in picked:
+        lines.append(f"#EXTINF:-1,{pick.title[:90]}")
+        lines.append(f"https://www.youtube.com/watch?v={pick.video_id}")
+    m3u.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"queued     {len(picked)} items -> {m3u}")
+    if args.dry_run:
+        return 0
+    player = shutil.which("mpv") or "/usr/bin/mpv"
+    env = dict(os.environ)
+    env["PATH"] = f"{Path.home()}/.local/bin:" + env.get("PATH", "/usr/bin:/bin")
+    if not (shutil.which("yt-dlp", path=env["PATH"])):
+        print("yt-dlp not found on PATH; mpv cannot resolve YouTube", file=sys.stderr)
+        return 2
+    cmd = [
+        player,
+        f"--playlist={m3u}",
+        "--force-window=yes",
+        "--ytdl-format=bv*[height<=1080]+ba/b[height<=1080]/b",
+    ]
+    print("player     " + " ".join(cmd))
+    if args.detach:
+        subprocess.Popen(
+            cmd,
+            env=env,
+            start_new_session=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        return 0
+    return subprocess.call(cmd, env=env)
+
+
+def select_picks_or_bands(conn, cfg, day):
+    """Today's picks via whichever selector wrote them."""
+    return select.picks_for_day(conn, day)
 
 
 def cmd_report(args: argparse.Namespace) -> int:
@@ -1137,6 +1228,17 @@ def build_parser() -> argparse.ArgumentParser:
     ex = sub.add_parser("expand", help="related-video expansion from served seeds")
     ex.add_argument("--dry-run", action="store_true", help="count without writing")
     ex.set_defaults(func=cmd_expand)
+
+    pl = sub.add_parser("play", help="queue today's items into mpv (yt-dlp playback)")
+    pl.add_argument("--limit", type=int, default=None, help="first N items only")
+    pl.add_argument("--day", default=None)
+    pl.add_argument(
+        "--dry-run", action="store_true", help="write the m3u, do not launch"
+    )
+    pl.add_argument(
+        "--detach", action="store_true", help="launch and return immediately"
+    )
+    pl.set_defaults(func=cmd_play)
 
     rp = sub.add_parser("report", help="band/query attention report")
     rp.add_argument("--days", type=int, default=7, help="window in days (default 7)")

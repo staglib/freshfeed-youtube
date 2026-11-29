@@ -42,6 +42,9 @@ class DiscoverConfig:
     min_probe_queries: int = 4
     gl_pool: list[str] = field(default_factory=lambda: ["US", "DE", "JP", "BR"])
     last_hour_slices: int = 2
+    request_delay: float = 1.2
+    request_jitter: float = 1.8
+    request_budget: int = 40
 
 
 @dataclass
@@ -250,6 +253,9 @@ def load(path: str | None = None) -> Config:
             min_probe_queries=int(discover_raw.get("min_probe_queries", 4)),
             gl_pool=list(discover_raw.get("gl_pool", ["US", "DE", "JP", "BR"])),
             last_hour_slices=int(discover_raw.get("last_hour_slices", 2)),
+            request_delay=float(discover_raw.get("request_delay", 1.2)),
+            request_jitter=float(discover_raw.get("request_jitter", 1.8)),
+            request_budget=int(discover_raw.get("request_budget", 40)),
         ),
         expand=ExpandConfig(
             enabled=bool(expand_raw.get("enabled", True)),

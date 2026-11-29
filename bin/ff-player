@@ -1,0 +1,10 @@
+#!/bin/sh
+# External player shim for FreeTube: mpv + yt-dlp.
+# YouTube refuses FreeTube's own extractor (PoToken), but yt-dlp resolves the
+# streams, so playback is handed here instead.
+set -u
+PATH="$HOME/.local/bin:/usr/bin:/bin"
+export PATH
+exec mpv --force-window=yes --keep-open=no \
+         --ytdl-format='bv*[height<=1080]+ba/b[height<=1080]/b' \
+         --msg-level=all=error "$@"

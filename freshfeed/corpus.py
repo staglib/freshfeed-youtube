@@ -39,8 +39,10 @@ SOURCE_WEIGHTS = {
     "telemetry": 1.0,
 }
 
-# A compact English stopword list: enough to drop function words without
-# shipping a dependency.
+# A compact English stopword list: enough to drop function words, question
+# words, media boilerplate, and URL/hashtag artefacts without shipping a
+# dependency.  Boilerplate like "video"/"official"/"4k" and URL tokens like
+# "fyp"/"com"/"youtu" would otherwise surface as "topic" queries.
 STOPWORDS = frozenset(
     """a an and are as at be but by for from has have he her his i if in is it
     its me my nor not of on or our so such that the their them then there these
@@ -50,18 +52,31 @@ STOPWORDS = frozenset(
     same should some than until up very am can could did just like may might
     must now off re s shall should shouldn t this those through under vs whats
     when whenever wherever whilst yours herself himself myself yourself
+    how why what when who where which does did
+    video videos full official new live hd 4k 8k shorts clip episode ep part
+    vol best top feat remix mix vs
+    com www http https fyp watch amp youtu be youtube
     """.split()
 )
 
 _WORD = re.compile(r"[a-z0-9']+")
 
+# Bumped when tokenize() changes in a way that invalidates the cached corpus
+# (e.g. a stopword change).  The cache stores this so a stale cache is rebuilt
+# instead of silently serving old tokenisations.
+TOKENIZER_VERSION = 2
+
 
 def tokenize(text: str) -> list[str]:
-    """Lowercase, strip stopwords, and return unigrams followed by bigrams."""
+    """Lowercase, strip stopwords/numbers/tiny tokens, emit unigrams + bigrams.
+
+    Tokens shorter than 3 characters and pure numbers are dropped (they are
+    punctuation/noise, not topics), and stopwords never form a bigram.
+    """
     words = [
         w
         for w in _WORD.findall((text or "").lower())
-        if w not in STOPWORDS and len(w) > 1
+        if w not in STOPWORDS and len(w) >= 3 and not w.isdigit()
     ]
     out = list(words)
     for i in range(len(words) - 1):
@@ -163,6 +178,13 @@ class Corpus:
             for t, w in vec.items():
                 self._index[t].append((i, w))
 
+        # Precomputed doc_idx -> weight maps, so term_cosine does not rebuild a
+        # dict per call (it runs over every keyphrase pair, 435 times at
+        # limit=30).
+        self._posting_maps: dict[str, dict[int, float]] = {
+            t: dict(posts) for t, posts in self._index.items()
+        }
+
     def affinity(self, title: str) -> float:
         """``max cosine(title, doc)`` over the corpus (nearest neighbour)."""
         terms = tokenize(title)
@@ -183,13 +205,19 @@ class Corpus:
         return max(accum.values()) if accum else 0.0
 
     def keyphrases(
-        self, min_count: float = 2.0, limit: int | None = None
+        self, min_count: float = 3.0, limit: int | None = None
     ) -> list[tuple[str, int, float]]:
-        """Top terms as ``(term, corpus_count, score)``, ranked by df * idf."""
+        """Top terms as ``(term, corpus_count, score)``, ranked by df * idf.
+
+        Keyphrases must be specific: ``3 <= df <= max(6, ceil(0.02*N))``.  A
+        term that appears in 200 of 5,760 documents is furniture, not a topic.
+        ``min_count`` can only raise the lower bound further.
+        """
+        lo = max(min_count, 3.0)
+        hi = max(6.0, math.ceil(0.02 * self.N))
         scored: list[tuple[float, str, float]] = []
-        for t in self.vocab:
-            d = self.df[t]
-            if d < min_count:
+        for t, d in self.df.items():
+            if not (lo <= d <= hi):
                 continue
             scored.append((d * self.idf[t], t, d))
         scored.sort(key=lambda x: (-x[0], x[1]))
@@ -199,8 +227,8 @@ class Corpus:
 
     def term_cosine(self, a: str, b: str) -> float:
         """Cosine similarity between two terms in document space."""
-        va = dict(self._index.get(a, []))
-        vb = dict(self._index.get(b, []))
+        va = self._posting_maps.get(a)
+        vb = self._posting_maps.get(b)
         if not va or not vb:
             return 0.0
         dot = sum(w * vb.get(i, 0.0) for i, w in va.items())
@@ -214,6 +242,7 @@ class Corpus:
         p = Path(path).expanduser()
         p.parent.mkdir(parents=True, exist_ok=True)
         data = {
+            "tokenizer": TOKENIZER_VERSION,
             "N": self.N,
             "df": self.df,
             "idf": self.idf,
@@ -234,6 +263,8 @@ class Corpus:
             return None
         try:
             data = json.loads(p.read_text(encoding="utf-8"))
+            if data.get("tokenizer") != TOKENIZER_VERSION:
+                return None  # stale tokenisation; rebuild
             c = cls.__new__(cls)
             c.N = int(data["N"])
             c.df = {t: float(d) for t, d in data["df"].items()}
@@ -245,6 +276,7 @@ class Corpus:
             c._index = defaultdict(list)
             for t, posts in data["index"].items():
                 c._index[t] = [(int(i), float(w)) for i, w in posts]
+            c._posting_maps = {t: dict(posts) for t, posts in c._index.items()}
             c._docs = []
             return c
         except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError):

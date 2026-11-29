@@ -152,10 +152,16 @@ class TestCorpus(unittest.TestCase):
 
     def test_keyphrases_respect_min_count(self):
         c = corpus.Corpus(
-            [("alpha beta", 1.0), ("alpha gamma", 1.0), ("delta beta", 1.0)]
+            [
+                ("alpha beta gamma", 1.0),
+                ("alpha beta delta", 1.0),
+                ("alpha gamma delta", 1.0),
+                ("beta gamma delta", 1.0),
+            ]
         )
-        for term, count, _ in c.keyphrases(min_count=2.0):
-            self.assertGreaterEqual(c.df[term], 2.0)
+        # each term appears in 3 docs -> df=3; the specificity floor is 3.
+        for term, count, _ in c.keyphrases():
+            self.assertGreaterEqual(c.df[term], 3.0)
 
     def test_cache_roundtrip(self):
         c = corpus.Corpus(
@@ -517,31 +523,36 @@ class TestPerQueryCap(unittest.TestCase):
 
 class TestQueryGeneration(unittest.TestCase):
     def _rich_corpus(self):
-        docs = [
-            ("apple banana", 1.0),
-            ("apple cherry", 1.0),
-            ("banana cherry", 1.0),
-            ("dog emu", 1.0),
-            ("dog fox", 1.0),
-            ("emu fox", 1.0),
-            ("grape honey", 1.0),
-            ("grape iris", 1.0),
-            ("honey iris", 1.0),
-            ("jazz kite", 1.0),
-            ("jazz lemon", 1.0),
-            ("kite lemon", 1.0),
+        # Eight bigram topics (df=3 each) plus a shared "guide" (df=24) that is
+        # too common to be a keyphrase (df > max(6, 0.02*N)) but is a valid
+        # bridge term.  Depth queries are the bigram phrases; unigrams are
+        # suppressed as their components.
+        topics = [
+            ("alpha", "beta"),
+            ("gamma", "delta"),
+            ("epsilon", "zeta"),
+            ("eta", "theta"),
+            ("iota", "kappa"),
+            ("lambda", "mu"),
+            ("nu", "xi"),
+            ("omicron", "pi"),
         ]
+        docs = []
+        for a, b in topics:
+            docs.append((f"{a} {b} guide", 1.0))
+            docs.append((f"{a} {b} guide tutorial", 1.0))
+            docs.append((f"{a} {b} guide basics", 1.0))
         return corpus.Corpus(docs)
 
     def test_family_minimums_and_distinct_buckets(self):
         c = self._rich_corpus()
         pool = [
-            "apple zebra",
-            "dog zebra",
-            "banana yacht",
-            "emu yacht",
-            "cherry quill",
-            "fox quill",
+            "alpha beta guide",
+            "gamma delta guide",
+            "epsilon zeta guide",
+            "eta theta guide",
+            "iota kappa guide",
+            "lambda mu guide",
         ]
         cfg = config.Config()  # default discover minimums 6/6/4, gl_pool 4
         qs = queries.generate(c, pool, cfg)
@@ -560,8 +571,11 @@ class TestQueryGeneration(unittest.TestCase):
     def test_bridge_intended_term(self):
         pool = ["alpha zebra", "beta zebra", "alpha gamma", "beta delta"]
         tt = [queries._terms_of(t) for t in pool]
+        postings = queries._build_postings(tt)
         candidates = sorted({"alpha", "beta", "zebra", "gamma", "delta"})
-        self.assertEqual(queries.bridge_term("alpha", "beta", tt, candidates), "zebra")
+        self.assertEqual(
+            queries.bridge_term("alpha", "beta", postings, len(tt), candidates), "zebra"
+        )
 
     def test_no_bridge_when_anchors_similar(self):
         docs = [

@@ -11,6 +11,7 @@ import json
 import random
 import re
 import time
+import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -162,6 +163,7 @@ def search(
     gl: str = "CA",
     hl: str = "en",
     timeout: int = 20,
+    limiter: "YoutubeLimiter | None" = None,
 ) -> dict:
     body = {
         "context": {
@@ -175,9 +177,94 @@ def search(
         "query": query,
         "params": params or DATE_PARAMS.get(date_range, DATE_PARAMS["week"]),
     }
+
+    def make_request() -> dict:
+        return _http_post_json(
+            f"{SEARCH_URL}?key={CLIENT_KEY}", json.dumps(body).encode(), timeout
+        )
+
+    if limiter is not None:
+        return limiter.call("search", make_request)
+    return make_request()
+
+
+class Blocked(RuntimeError):
+    """YouTube is blocking this IP; stop this source for the run."""
+
+    def __init__(self, source: str):
+        self.source = source
+        super().__init__(f"{source}: YouTube blocked this IP")
+
+
+class BudgetExhausted(RuntimeError):
+    """The shared per-run request budget is spent."""
+
+    def __init__(self, source: str):
+        self.source = source
+        super().__init__(f"{source}: request budget reached")
+
+
+class _BlockedResponse(Exception):
+    """A single request came back blocked (403/429 or a block page)."""
+
+
+def _is_blocked_body(raw: str) -> bool:
+    low = raw.lower()
+    return "blocked" in low or "unavailable, try again" in low
+
+
+class YoutubeLimiter:
+    """One place that decides when to stop asking YouTube.
+
+    Jittered delay before every request (``base + uniform(0, jitter)``),
+    exponential backoff (5/15/45 s) on a 403/429 or a blocked body, and a
+    shared per-run budget across search and related lookups.
+    """
+
+    BACKOFF = (5, 15, 45)
+
+    def __init__(
+        self,
+        request_delay: float = 1.2,
+        request_jitter: float = 1.8,
+        request_budget: int = 40,
+    ):
+        self.request_delay = request_delay
+        self.request_jitter = request_jitter
+        self.budget = request_budget
+        self.used = 0
+        self.blocked = False
+
+    def delay(self) -> None:
+        """Sleep the jittered pre-request delay."""
+        time.sleep(self.request_delay + random.uniform(0, self.request_jitter))
+
+    def call(self, source: str, make_request):
+        """Run one request (with delay, budget and backoff).
+
+        Returns ``make_request()`` on success.  Raises :class:`Blocked` after
+        three blocked responses (backing off 5/15/45 s), or
+        :class:`BudgetExhausted` when the budget is spent.
+        """
+        if self.blocked:
+            raise Blocked(source)
+        if self.used >= self.budget:
+            raise BudgetExhausted(source)
+        self.delay()
+        self.used += 1
+        for attempt in range(3):
+            try:
+                return make_request()
+            except _BlockedResponse:
+                time.sleep(self.BACKOFF[attempt])
+        self.blocked = True
+        raise Blocked(source)
+
+
+def _http_post_json(url: str, body: bytes, timeout: int) -> dict:
     req = urllib.request.Request(
-        f"{SEARCH_URL}?key={CLIENT_KEY}",
-        data=json.dumps(body).encode(),
+        url,
+        data=body,
         headers={
             "Content-Type": "application/json",
             "User-Agent": USER_AGENT,
@@ -185,21 +272,32 @@ def search(
         },
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8", "replace"))
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as exc:
+        if exc.code in (403, 429):
+            raise _BlockedResponse() from exc
+        raise
+    if _is_blocked_body(raw):
+        raise _BlockedResponse()
+    return json.loads(raw)
 
 
-def discover(specs, delay: float = 0.4) -> tuple[list[Found], list[str]]:
+def discover(
+    specs, limiter: "YoutubeLimiter | None" = None
+) -> tuple[list[Found], list[str]]:
     """Query every spec once, tolerating per-query date/params/region overrides.
 
     A spec is any object carrying ``query``/``bucket`` attributes (a
     ``QuerySpec`` or a generated ``queries.Query``); ``bucket_kind`` defaults to
     ``pinned``.  One failed query must not stop the rest, but the failures are
     reported so the run log can distinguish "nothing new" from "broken source".
+    A block or an exhausted budget stops the whole source.
     """
     out: list[Found] = []
     errors: list[str] = []
-    for index, spec in enumerate(specs):
+    for spec in specs:
         query = getattr(spec, "query", None)
         bucket = getattr(spec, "bucket", None) or "query"
         bucket_kind = getattr(spec, "bucket_kind", "pinned")
@@ -208,10 +306,13 @@ def discover(specs, delay: float = 0.4) -> tuple[list[Found], list[str]]:
         gl = getattr(spec, "gl", "CA") or "CA"
         hl = getattr(spec, "hl", "en") or "en"
         try:
-            payload = search(query, date_range, params=params, gl=gl, hl=hl)
+            payload = search(
+                query, date_range, params=params, gl=gl, hl=hl, limiter=limiter
+            )
             out.extend(parse_search(payload, bucket, bucket_kind=bucket_kind))
+        except (Blocked, BudgetExhausted) as exc:
+            errors.append(str(exc))
+            break
         except Exception as exc:  # noqa: BLE001 - a failed query is an empty bucket
             errors.append(f"{bucket}:{type(exc).__name__}")
-        if index < len(specs) - 1:
-            time.sleep(delay + random.uniform(0, delay / 2))
     return out, errors

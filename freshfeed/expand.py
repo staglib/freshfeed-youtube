@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import json
 import sqlite3
-import urllib.request
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
@@ -26,7 +25,11 @@ from .discover import (
     CLIENT_KEY,
     CLIENT_VERSION,
     USER_AGENT,
+    Blocked,
+    BudgetExhausted,
     Found,
+    YoutubeLimiter,
+    _http_post_json,
     _walk,
     parse_age,
     parse_length,
@@ -35,6 +38,7 @@ from .discover import (
 NEXT_URL = "https://www.youtube.com/youtubei/v1/next"
 EMBEDDED_CLIENT = "TVHTML5_SIMPLY_EMBEDDED_PLAYER"
 EMBEDDED_VERSION = "2.0"
+MAX_SEEDS = 10  # cap on related lookups per run (part of the throttle posture)
 
 
 @dataclass
@@ -50,6 +54,7 @@ def fetch_next(
     client_name: str = "WEB",
     client_version: str = CLIENT_VERSION,
     timeout: int = 20,
+    limiter: YoutubeLimiter | None = None,
 ) -> dict:
     """One ``youtubei/v1/next`` call for a seed video."""
     body = {
@@ -63,18 +68,15 @@ def fetch_next(
         },
         "videoId": video_id,
     }
-    req = urllib.request.Request(
-        f"{NEXT_URL}?key={CLIENT_KEY}",
-        data=json.dumps(body).encode(),
-        headers={
-            "Content-Type": "application/json",
-            "User-Agent": USER_AGENT,
-            "Accept-Encoding": "identity",
-        },
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8", "replace"))
+
+    def make_request() -> dict:
+        return _http_post_json(
+            f"{NEXT_URL}?key={CLIENT_KEY}", json.dumps(body).encode(), timeout
+        )
+
+    if limiter is not None:
+        return limiter.call("expand", make_request)
+    return make_request()
 
 
 # -- parsing -----------------------------------------------------------
@@ -290,6 +292,8 @@ def _fetch_and_parse(
 ) -> list[Found]:
     try:
         payload = fetch(seed)
+    except (Blocked, BudgetExhausted):
+        raise
     except Exception as exc:  # noqa: BLE001 - one dead seed must not stop the run
         errors.append(f"{seed}:{type(exc).__name__}")
         return []
@@ -301,6 +305,8 @@ def _fetch_and_parse(
         payload = fetch(
             seed, client_name=EMBEDDED_CLIENT, client_version=EMBEDDED_VERSION
         )
+    except (Blocked, BudgetExhausted):
+        raise
     except Exception as exc:  # noqa: BLE001
         errors.append(f"{seed}:{type(exc).__name__}")
         return []
@@ -313,52 +319,78 @@ def expand(
     now: datetime | None = None,
     fetch=None,
     dry_run: bool = False,
+    limiter: YoutubeLimiter | None = None,
 ) -> ExpandResult:
-    """Expand the pool from related videos.  ``dry_run`` counts but writes nothing."""
+    """Expand the pool from related videos.  ``dry_run`` counts but writes nothing.
+
+    ``limiter`` applies the shared delay/backoff/budget; when discovery already
+    hit a block this run, expansion is skipped entirely.
+    """
     now = now or datetime.now(timezone.utc)
-    fetch = fetch or fetch_next
-    seeds = choose_seeds(conn, cfg.expand.seeds)
+    if limiter is not None and limiter.blocked:
+        return ExpandResult(
+            seeds=0,
+            fetched=0,
+            kept=0,
+            errors=["expand: skipped (YouTube already blocked this run)"],
+        )
+    if fetch is None:
+        fetch = (
+            lambda seed, client_name="WEB", client_version=CLIENT_VERSION, timeout=20: (
+                fetch_next(  # noqa: E731
+                    seed,
+                    client_name=client_name,
+                    client_version=client_version,
+                    timeout=timeout,
+                    limiter=limiter,
+                )
+            )
+        )
+    seeds = choose_seeds(conn, min(cfg.expand.seeds, MAX_SEEDS))
     kept = 0
     fetched = 0
     errors: list[str] = []
-    for seed in seeds:
-        bucket = f"related:{seed}"
-        found = _fetch_and_parse(seed, bucket, now, fetch, errors)
-        fetched += len(found)
-        for item in found:
+    try:
+        for seed in seeds:
+            bucket = f"related:{seed}"
+            found = _fetch_and_parse(seed, bucket, now, fetch, errors)
+            fetched += len(found)
+            for item in found:
+                if kept >= cfg.expand.max_candidates:
+                    break
+                if not item.channel_id:
+                    continue
+                # The horizontal-hop filter is on by default; when disabled the
+                # expansion also admits channels the user already polls.
+                if cfg.expand.require_unseen_channel and not _is_horizontal(
+                    conn, item.channel_id
+                ):
+                    continue
+                if dry_run:
+                    if not _already_stored(conn, item.video_id):
+                        kept += 1
+                    continue
+                db.ensure_inactive_channel(
+                    conn,
+                    item.channel_id,
+                    name=item.channel_name,
+                    origin="related",
+                )
+                if db.upsert_video(
+                    conn,
+                    item.video_id,
+                    item.channel_id,
+                    item.title,
+                    item.published_at,
+                    item.is_short,
+                    None,
+                    "related",
+                    bucket,
+                    bucket_kind="related",
+                ):
+                    kept += 1
             if kept >= cfg.expand.max_candidates:
                 break
-            if not item.channel_id:
-                continue
-            # The horizontal-hop filter is on by default; when disabled the
-            # expansion also admits channels the user already polls.
-            if cfg.expand.require_unseen_channel and not _is_horizontal(
-                conn, item.channel_id
-            ):
-                continue
-            if dry_run:
-                if not _already_stored(conn, item.video_id):
-                    kept += 1
-                continue
-            db.ensure_inactive_channel(
-                conn,
-                item.channel_id,
-                name=item.channel_name,
-                origin="related",
-            )
-            if db.upsert_video(
-                conn,
-                item.video_id,
-                item.channel_id,
-                item.title,
-                item.published_at,
-                item.is_short,
-                None,
-                "related",
-                bucket,
-                bucket_kind="related",
-            ):
-                kept += 1
-        if kept >= cfg.expand.max_candidates:
-            break
+    except (Blocked, BudgetExhausted) as exc:
+        errors.append(str(exc))
     return ExpandResult(seeds=len(seeds), fetched=fetched, kept=kept, errors=errors)

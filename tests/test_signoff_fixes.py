@@ -304,53 +304,40 @@ class TestReportWindow(unittest.TestCase):
 
 
 def _rich_corpus():
-    docs = [
-        ("apple banana", 1.0),
-        ("apple cherry", 1.0),
-        ("banana cherry", 1.0),
-        ("dog emu", 1.0),
-        ("dog fox", 1.0),
-        ("emu fox", 1.0),
-        ("grape honey", 1.0),
-        ("grape iris", 1.0),
-        ("honey iris", 1.0),
-        ("jazz kite", 1.0),
-        ("jazz lemon", 1.0),
-        ("kite lemon", 1.0),
-        ("mango nut", 1.0),
-        ("mango olive", 1.0),
-        ("nut olive", 1.0),
-        ("pear quince", 1.0),
-        ("pear raisin", 1.0),
-        ("quince raisin", 1.0),
-        ("strawberry tangerine", 1.0),
-        ("strawberry ugli", 1.0),
-        ("tangerine ugli", 1.0),
-        ("vanilla walnut", 1.0),
-        ("vanilla xigua", 1.0),
-        ("walnut xigua", 1.0),
+    # Eight bigram topics (df=3 each) plus a shared "guide" (df=24) that is too
+    # common to be a keyphrase but is a valid bridge term.
+    topics = [
+        ("alpha", "beta"),
+        ("gamma", "delta"),
+        ("epsilon", "zeta"),
+        ("eta", "theta"),
+        ("iota", "kappa"),
+        ("lambda", "mu"),
+        ("nu", "xi"),
+        ("omicron", "pi"),
     ]
+    docs = []
+    for a, b in topics:
+        docs.append((f"{a} {b} guide", 1.0))
+        docs.append((f"{a} {b} guide tutorial", 1.0))
+        docs.append((f"{a} {b} guide basics", 1.0))
     return corpus.Corpus(docs)
 
 
 class TestQueryBudget(unittest.TestCase):
     def test_rich_corpus_uses_budget(self):
         c = _rich_corpus()
-        # A pool where one common word ("zebra") co-occurs with many anchors, so
+        # A pool where "guide" co-occurs with every bigram anchor, so
         # bridge_queries can find a bridge term for every anchor pair.
         pool = [
-            "apple zebra",
-            "dog zebra",
-            "banana zebra",
-            "emu zebra",
-            "cherry zebra",
-            "fox zebra",
-            "grape zebra",
-            "jazz zebra",
-            "mango zebra",
-            "pear zebra",
-            "vanilla zebra",
-            "strawberry zebra",
+            "alpha beta guide",
+            "gamma delta guide",
+            "epsilon zeta guide",
+            "eta theta guide",
+            "iota kappa guide",
+            "lambda mu guide",
+            "nu xi guide",
+            "omicron pi guide",
         ]
         cfg = config.Config()
         qs = queries.generate(c, pool, cfg)
@@ -371,7 +358,7 @@ class TestQueryBudget(unittest.TestCase):
         c = corpus.Corpus(
             [("alpha beta", 1.0), ("alpha gamma", 1.0), ("delta beta", 1.0)]
         )
-        qs = queries.probe_queries(c, "alpha", ["US", "DE", "JP", "BR"])
+        qs = queries.probe_queries(c, ["alpha"], ["US", "DE", "JP", "BR"])
         self.assertEqual(queries.LAST_HOUR_PARAMS, "EgIIAQ==")
         self.assertEqual(queries.LONGFORM_PARAMS, "EgIYAg==")
         self.assertEqual(qs[0].params, "EgIIAQ==")
