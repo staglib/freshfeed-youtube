@@ -73,3 +73,22 @@ allocated, which is the point of the whole project.
 - **Publish `watchlog`** as a standalone MIT sidecar, same section.
 - **Per-bucket minimums** (at least one item from every query family per day).
 - **Phone/TV delivery.**
+
+## FreeTube in-app playback: PoToken / client switch (attempted 2026-11-29, unfinished)
+
+**Diagnosis (proven):** FreeTube 0.26.0's local API asks the **WEB** client, which YouTube now gates behind a PoToken. Same video, same IP, same minute:
+`WEB` → `playabilityStatus: UNPLAYABLE`, 0 formats. `IOS` client → `OK`, 112 formats. yt-dlp succeeds because it asks the visionOS/IOS client and needs no PO token provider.
+
+**Attempted (user-writable copy at `~/.local/share/freshfeed/freetube-patched/`, stock untouched):**
+- extract `dist/renderer.js` with `npx @electron/asar`
+- replace the PoToken block with `s=void 0;` (anchor: `Local API, poToken generation failed`)
+- add `__ffIosPlayer(vid)` that POSTs `youtubei/v1/player` with `clientName:"IOS"`, `clientVersion:"20.10.4"`, `deviceModel:"iPhone16,2"`, `osVersion:"18.3.2.22D82"`, headers `X-Youtube-Client-Name: 5`
+- unconditionally override the player response with it, just before the `r.data.videoDetails?.isLive` branch
+
+**Result:** IOS fetch succeeds (`{"ok":1,"st":"OK","ad":23}`) but the `<video>` element stays `duration NaN, readyState 0`. The IOS response carries only `adaptiveFormats` (no muxed `formats`), and FreeTube's WEB-constructed player cannot turn it into a playable source.
+
+**Next step if resumed:** build the IOS session with FreeTube's own client instead of a raw fetch — `hz({clientType:"IOS", withPlayer:!0}).getInfo(videoId)` (minified `createInnertube` is `hz`) — and splice `.streaming_data` / `.playability_status` into the existing `info`. If that is not immediately clear, stop: this is a re-implementation of the extraction path, not a patch.
+
+**Vehicle if it ever works:** patching `~/.local/share/.../app.asar` is only for iteration. A durable install needs either the real `/usr/lib/freetube/app.asar` (requires the owner's sudo) or a pacman post-transaction hook; a home-directory copy drifts from upstream, is not what the launcher starts, and shares `~/.config/FreeTube` with the stock app (SingletonLock collisions).
+
+**Today's answer:** `freshfeed play` (mpv + yt-dlp), verified working.
