@@ -7,7 +7,8 @@ when a response has none, the seed is retried once with the embedded
 ``TVHTML5_SIMPLY_EMBEDDED_PLAYER`` client, which yields ``compactVideoRenderer``.
 
 Only candidates whose channel is unknown or inactive are kept — that is what
-makes the hop horizontal rather than a re-serve of channels you already poll.
+makes the hop horizontal rather than a re-serve of channels you already poll
+(the ``[expand] require_unseen_channel`` flag turns this filter off).
 The request, client key, and age/length parsers are reused from
 :mod:`freshfeed.discover`.
 """
@@ -329,18 +330,21 @@ def expand(
                 break
             if not item.channel_id:
                 continue
-            if not _is_horizontal(conn, item.channel_id):
+            # The horizontal-hop filter is on by default; when disabled the
+            # expansion also admits channels the user already polls.
+            if cfg.expand.require_unseen_channel and not _is_horizontal(
+                conn, item.channel_id
+            ):
                 continue
             if dry_run:
                 if not _already_stored(conn, item.video_id):
                     kept += 1
                 continue
-            db.upsert_channel(
+            db.ensure_inactive_channel(
                 conn,
                 item.channel_id,
                 name=item.channel_name,
                 origin="related",
-                active=0,
             )
             if db.upsert_video(
                 conn,

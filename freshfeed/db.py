@@ -58,7 +58,8 @@ CREATE TABLE IF NOT EXISTS searches (
 CREATE TABLE IF NOT EXISTS watched (
   video_id   TEXT PRIMARY KEY,
   watched_at TEXT,
-  origin     TEXT
+  origin     TEXT,
+  title      TEXT
 );
 
 CREATE TABLE IF NOT EXISTS rules (
@@ -141,6 +142,9 @@ def _migrate(conn: sqlite3.Connection) -> None:
     ccols = {row["name"] for row in conn.execute("PRAGMA table_info(channels)")}
     if "subscribed" not in ccols:
         conn.execute("ALTER TABLE channels ADD COLUMN subscribed INTEGER DEFAULT 0")
+    wcols = {row["name"] for row in conn.execute("PRAGMA table_info(watched)")}
+    if "title" not in wcols:
+        conn.execute("ALTER TABLE watched ADD COLUMN title TEXT")
 
 
 def upsert_channel(
@@ -264,19 +268,47 @@ def add_search(
 
 
 def add_watched(
-    conn: sqlite3.Connection, video_id: str, when: str | None, origin: str
+    conn: sqlite3.Connection,
+    video_id: str,
+    when: str | None,
+    origin: str,
+    title: str | None = None,
 ) -> None:
     conn.execute(
         """
-        INSERT INTO watched (video_id, watched_at, origin) VALUES (?, ?, ?)
+        INSERT INTO watched (video_id, watched_at, origin, title) VALUES (?, ?, ?, ?)
         ON CONFLICT(video_id) DO UPDATE SET
           origin = CASE WHEN watched.origin = 'served' THEN excluded.origin
                         ELSE watched.origin END,
           watched_at = CASE WHEN watched.origin = 'served' THEN excluded.watched_at
-                            ELSE watched.watched_at END
+                            ELSE watched.watched_at END,
+          title = COALESCE(excluded.title, watched.title)
         """,
-        (video_id, when, origin),
+        (video_id, when, origin, title),
     )
+
+
+def ensure_inactive_channel(
+    conn: sqlite3.Connection,
+    channel_id: str,
+    name: str | None = None,
+    origin: str | None = None,
+) -> None:
+    """Insert a channel as ``active=0`` if absent; never deactivate an existing one.
+
+    Passive ingestion (FreeTube's subscription cache) must not rewrite a channel
+    the user already polls to inactive — that would silently drop it from the
+    next run's RSS set.
+    """
+    row = conn.execute(
+        "SELECT 1 FROM channels WHERE channel_id = ?", (channel_id,)
+    ).fetchone()
+    if row is None:
+        upsert_channel(conn, channel_id, name=name, origin=origin, active=0)
+    elif name:
+        conn.execute(
+            "UPDATE channels SET name = ? WHERE channel_id = ?", (name, channel_id)
+        )
 
 
 def set_rule(conn: sqlite3.Connection, key: str, value: str) -> None:

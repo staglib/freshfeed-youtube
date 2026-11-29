@@ -247,3 +247,27 @@ Fork decision recorded: not needed for telemetry (CDP proven), AGPL + ~1,700
 commits/yr + an import whitelist that drops unknown fields make it a poor trade.
 
 No code changed. `PHASE-2-PROPOSAL.md` is a proposal awaiting owner approval.
+
+## 2026-11-29 — Phase 2 build (S0–S6), signed off
+
+Built by `deepseek/deepseek-v4-pro#high` (Executor) under this session (Supervisor),
+three implementation rounds plus five correction rounds, 115 tests green, three stage
+commits pushed to `staglib/freshfeed-youtube` (private) — see README §Git.
+
+Defects the reviews and the Supervisor's own tests caught *before* deployment:
+
+- Quota arithmetic (proposal rev 2/3): 52 items, then 45 of 50. Final: one fill-up pass.
+- `per_query_cap` collapsed to 1 when the trailing window was empty, capping the
+  discovery floor at 8/10. Now: no effective cap below one day of history.
+- `--config` with a missing path silently fell back to **live** defaults and migrated
+  the live DB. Now: exit 2, no fallback.
+- `find_port(port)` was called positionally, so the `[telemetry] port` override crashed
+  and never worked. Found by the first live attach, not by unit tests. Now keyword-only.
+- V5 counted idle days as failures, then demanded an unreachable week total on a
+  partial window. Now: served days only, pro-rated target.
+
+Two proposal claims were corrected by measurement during the build: the real
+`lockupViewModel` carries metadata in `lockupMetadataViewModel` (not a nested
+`contentVideoRenderer`), and the FreeTube route `#/watch/<id>` was confirmed live.
+
+Live activations are recorded in the session journal; the repo holds the code only.

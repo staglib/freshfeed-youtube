@@ -18,6 +18,18 @@ Working name: `freshfeed` (provisional; rename freely)
 | §12 observability | `runs` table, `verify`, per-source failure strings |
 | §14 acceptance | `verify` asserts 1, 2 and 4; `stats` reports the rest |
 
+### Phase 2 (2026-11-29) — see `PHASE-2-PROPOSAL.md` rev 4
+
+| Spec area | State |
+|---|---|
+| §7 schema | `videos` gains `affinity`, `band`, `bucket_kind`, `date_source`; new `searches` and `watch_sessions` |
+| §8 pipeline | Selection is a quota ledger (`bands.py`); discovery queries are generated (`queries.py`); one-hop related expansion (`expand.py`) |
+| §9 config | `[bands]`, `[discover]`, `[expand]`, `[telemetry]` added |
+| §11 scheduling | unchanged timer; new user service `freshfeed-telemetry` |
+| §12 observability | `verify` extended with V5–V9; `report` prints per-band attention and per-bucket yield |
+| §16 telemetry | Per-video `played_s`, `coverage_s`, `seeks`, `pauses`, completion via CDP; no fork of FreeTube |
+| §14 acceptance | Discovery floor is now a checked guarantee, not a hope |
+
 ## 1. Problem
 
 YouTube's home and Up Next surfaces converge on the collaborative-filter cluster nearest

@@ -1,15 +1,16 @@
 # FreshFeed Phase 2 — Technical proposal
 
-Status: **rev 4 — review rounds 1–3 applied** · 2026-11-29 · supersedes the
-discovery section of `SPEC.md`
+Status: **rev 5 — three design rounds + one build sign-off applied** · 2026-11-29 ·
+supersedes the discovery section of `SPEC.md`
 Scope: discovery, selection, and watch telemetry. Ingestion, rendering, FreeTube
 writes and the systemd schedule are unchanged except where stated.
 
-Rev 4 changes: the band quotas are now computed in one pass instead of transferred
-between bands, which removes both rev-3 arithmetic defects (a stale surplus that
-over-donated, and a shortfall with nowhere to go that left the list at 45 of 50);
-buffering is distinguished from exit in the telemetry flush rule. §16 records all
-three review rounds.
+Rev 5 changes: the design was built and then audited again against the code. The
+sign-off found one deploy-blocking defect (cache ingestion deactivated 134 active
+channels), a corpus that did not contain the Takeout titles the design was measured
+on, a crash on a wrong-shape cache file, and three drifts. All fixed in code except
+three spec corrections recorded here (V5 pro-rating, channel-per-day wording, and the
+removed `document.title` fallback). §16 records all four rounds.
 
 ---
 
@@ -262,7 +263,7 @@ for b in (depth, adjacent, novel):
 ```
 
 `take()` iterates **query buckets round-robin** and applies: one item per channel per
-day, one served item per channel ever, no re-serve, no Shorts, no dismissed,
+day, no video served twice (the same id is never re-offered), no Shorts, no dismissed,
 `watched`/`saved` exclusion, and the trailing-7-day per-*query* cap.
 
 **Invariants** (asserted in code and in tests)
@@ -399,7 +400,10 @@ a wrong pick is visible rather than silent.
 
 **Video id.** `location.hash` parsed with `/watch\/([\w-]{11})/`; the raw hash is
 logged at every session start. On failure the session is written with `video_id = NULL`
-and a counter increments; `document.title` is the fallback. Route format is verified in
+and a counter increments; the raw hash and the title are logged so a broken route is
+diagnosable. (Rev 5 removed the claim that `document.title` is used as a fallback:
+a title cannot be matched against `videos`, so a NULL id plus the counter is the
+honest behaviour and V9 surfaces it.) Route format is verified in
 S4 before the stage is declared done.
 
 **State machine.** One session per `video_id`, opened on hash change or when a playing
@@ -529,7 +533,7 @@ database (actually served items in the window), never from `7 × 50`.
 
 | Check | Rule | Failure meaning |
 |---|---|---|
-| V5 discovery reaches the feed | over the last 7 days: every day ≥ `ceil(floor/2)` items with `source IN ('discover','related')`, **and** the week total ≥ `5·floor` | the floor is not being honoured (tied to the mechanism, not an absolute count) |
+| V5 discovery reaches the feed | over the last 7 days: every **served** day ≥ `ceil(floor/2)` items with `source IN ('discover','related')`, **and** the week total ≥ `ceil(5·floor·served_days/7)`; a day with nothing served is not evaluated, and a window with no served days fails explicitly | the floor is not being honoured (tied to the mechanism, not an absolute count) |
 | V6a band split | each **armed** band within ±3 of its **effective** (post-allocation) quota as logged that day | selection drift |
 | V6b pool A interaction | pool A ≥ 50% of served, and no `pool A short` warning for 7 days | bands starving the Phase 1 guarantee |
 | V7 query concentration | no non-NULL `videos.bucket` > 35% of served in the trailing window | one query flooding |
@@ -722,12 +726,13 @@ on `/tmp`.
 
 ## 16. Review log
 
-Three adversarial rounds by `deepseek/deepseek-v4-pro#high`, all against the real
-source files. Round 1 verdict: "not sound enough to implement as written" (6 HIGH,
-11 MED, 5 LOW). Round 2 verdict: "not sound" (3 NEW HIGH introduced by the round-1
-rewrite). Round 3 verdict: "sound with fixes" (2 NEW MEDIUM in the round-2 arithmetic,
-plus one unresolved flush ambiguity). All accepted; none contested. Total 36 findings,
-all closed in rev 4.
+Three adversarial design rounds by `deepseek/deepseek-v4-pro#high`, all against the
+real source files, plus a fourth sign-off round against the shipped code. Round 1:
+"not sound enough to implement as written" (6 HIGH, 11 MED, 5 LOW). Round 2: "not
+sound" (3 NEW HIGH from the round-1 rewrite). Round 3: "sound with fixes" (2 NEW
+MEDIUM in the round-2 arithmetic, plus one flush ambiguity). Round 4 (sign-off):
+"not signed" (1 HIGH, 3 MED, 4 LOW). All accepted; none contested. Total 45 findings,
+all closed in rev 5.
 
 ### Round 1
 
@@ -745,7 +750,7 @@ all closed in rev 4.
 | 10 | MED | One-hop claim over-confident | Marked provisional; not an acceptance criterion |
 | 11 | MED | V8 tautological | Replaced with threshold-stability check |
 | 12 | MED | V9 uptime unmeasurable | `history.db` mtime + id-match rate |
-| 13 | MED | V5 an order of magnitude weaker than the floor | Tied to `floor`: `ceil(floor/2)` per day, `5·floor` per week |
+| 13 | MED | V5 an order of magnitude weaker than the floor | Tied to `floor`: `ceil(floor/2)` per served day, pro-rated week target (§6, rev 5) |
 | 14 | MED | Migration snippet not idempotent | `_migrate()` + `PRAGMA table_info` |
 | 15 | MED | `related-new-channel` missing from the enum | Single enum; channel rule expressed separately |
 | 16 | MED | Ships the weaker fixed-port CDP posture | Port 0 + `DevToolsActivePort` is the only config (verified) |
@@ -779,3 +784,19 @@ all closed in rev 4.
 | 34 | MED | Stale `surplus[d]`: never decremented after a transfer, so a surplus band over-donated and `q[d]` could exceed `supply[d]` (worked counterexample: `q=(38,4,8)` against `supply=(33,4,13)`) | Transfer loop removed entirely; quotas computed once by fill-up, so `q[b] ≤ supply[b]` by construction |
 | 35 | MED | Trapped surplus: a short band whose only surplus neighbour is exhausted could not pass quota anywhere (novel never received), leaving the list at 45 of 50 with supply available, and `short_day` mis-attributing it to supply | Novel may absorb a deficit **after** depth and adjacent are exhausted, capped at `ceil(1.5·novel)`; example (e) added showing an honest 49 with the shortfall recorded |
 | 36 | LOW | Flush rule could not distinguish a buffering stall from an exit, splitting one watch into two sessions with a coverage gap | Flush now requires `readyState ≥ 3`; `readyState < 3` accumulates nothing and never flushes |
+
+### Round 4 (build sign-off, against the shipped code)
+
+Verdict: **NOT SIGNED** — one deploy-blocking defect, three MEDIUM, four LOW.
+
+| # | Sev | Finding | Disposition |
+|---|---|---|---|
+| 37 | HIGH | `_ingest_freetube_cache` passed `active=0` on update, deactivating every already-subscribed channel (measured: **134 of 469** active channels), and in the same run making `expand` treat them as unseen | Cache ingestion only sets `active=0` on insert; regression test added |
+| 38 | MED | The corpus read `videos JOIN watched`, but `seed` stored only video ids, so the Takeout titles the design was measured on were absent | `watched.title` added via `_migrate`, titles parsed and persisted by `seed`, corpus reads them; weight map asserted by test |
+| 39 | MED | A valid-JSON but wrong-shape corpus cache raised `KeyError` and crashed every run until deleted by hand | Any load failure rebuilds |
+| 40 | MED | V5's week target was pro-rated in code but not in this document | §6 amended |
+| 41 | MED | "One served item per channel ever" was never implemented | Spec corrected to per-day; the same video is still never re-served |
+| 42 | LOW | `[expand] require_unseen_channel` parsed but unused | Wired, tested in both states |
+| 43 | LOW | `document.title` fallback claimed but not implemented | Claim removed; NULL id + miss counter is the behaviour |
+| 44 | LOW | `report` attention was all-time while served was windowed | Sessions bounded to the same window |
+| 45 | LOW | `min_*_queries` acted as exact caps, so the 24-query budget was never used | Minimums, then fill up to `max_queries` |

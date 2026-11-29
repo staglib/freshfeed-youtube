@@ -68,7 +68,11 @@ def cmd_seed(args: argparse.Namespace) -> int:
         events += 1
         if ev.video_id:
             db.add_watched(
-                conn, ev.video_id, ev.when.isoformat() if ev.when else None, "takeout"
+                conn,
+                ev.video_id,
+                ev.when.isoformat() if ev.when else None,
+                "takeout",
+                title=ev.title,
             )
             ids += 1
         if ev.channel_id:
@@ -259,8 +263,11 @@ def _ingest_freetube_cache(conn: sqlite3.Connection, cfg: config.Config) -> int:
     for v in freetube.iter_subscription_cache():
         if not v.channel_id:
             continue
-        db.upsert_channel(
-            conn, v.channel_id, name=v.channel_name, origin="freetube_cache", active=0
+        # Never deactivate a channel the user already polls: the cache lists the
+        # same subscribed channels the RSS set polls, and rewriting active=0
+        # would silently drop them from the next run.
+        db.ensure_inactive_channel(
+            conn, v.channel_id, name=v.channel_name, origin="freetube_cache"
         )
         if db.upsert_video(
             conn,

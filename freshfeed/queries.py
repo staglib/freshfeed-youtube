@@ -171,6 +171,7 @@ def probe_queries(
     depth_phrase: str,
     gl_pool: list[str],
     date_range: str = "week",
+    n: int | None = None,
 ) -> list[Query]:
     count = int(corpus.df.get(depth_phrase, 0))
     slug = _slug(depth_phrase)
@@ -202,7 +203,8 @@ def probe_queries(
             filter="long-form",
         ),
     ]
-    for gl in gl_pool:
+    region_count = len(gl_pool) if n is None else max(0, n - 2)
+    for gl in gl_pool[:region_count]:
         out.append(
             Query(
                 family="probe",
@@ -221,10 +223,38 @@ def probe_queries(
     return out
 
 
+def _fill_targets(mins: tuple[int, int, int], budget: int) -> tuple[int, int, int]:
+    """Allocate ``budget`` across the three families.
+
+    Each family gets at least its configured minimum, then the remainder is
+    split in proportion to the minimums (largest remainder).  The minimums are
+    floors, not caps, so a rich corpus can use the full ``max_queries`` budget.
+    """
+    total_min = sum(mins)
+    if total_min >= budget:
+        return mins
+    remaining = budget - total_min
+    shares = [remaining * m / total_min for m in mins]
+    floors = [int(s) for s in shares]
+    leftover = remaining - sum(floors)
+    order = sorted(range(3), key=lambda i: shares[i] - floors[i], reverse=True)
+    for i in order[:leftover]:
+        floors[i] += 1
+    return (mins[0] + floors[0], mins[1] + floors[1], mins[2] + floors[2])
+
+
 def generate(corpus: Corpus, pool_titles: list[str], cfg: Config) -> list[Query]:
     dcfg = cfg.discover
-    depth = depth_queries(corpus, dcfg.min_depth_queries)
+    depth_target, bridge_target, probe_target = _fill_targets(
+        (dcfg.min_depth_queries, dcfg.min_bridge_queries, dcfg.min_probe_queries),
+        dcfg.max_queries,
+    )
+    depth = depth_queries(corpus, depth_target)
     depth_phrase = depth[0].query if depth else None
-    bridge = bridge_queries(corpus, pool_titles, dcfg.min_bridge_queries)
-    probe = probe_queries(corpus, depth_phrase, dcfg.gl_pool) if depth_phrase else []
+    bridge = bridge_queries(corpus, pool_titles, bridge_target)
+    probe = (
+        probe_queries(corpus, depth_phrase, dcfg.gl_pool, n=probe_target)
+        if depth_phrase
+        else []
+    )
     return (depth + bridge + probe)[: dcfg.max_queries]

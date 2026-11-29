@@ -4,8 +4,9 @@ A personal, local feed of YouTube videos that are provably new to one viewer.
 YouTube is used as a video host; novelty is enforced by local rule, not by asking
 the recommendation system for it.
 
-Status: **Phase 1 closed 2026-11-29 — live and unattended.** See
-`CLOSEOUT-PHASE-1.md` and `verification-phase1-20261129.md`.
+Status: **Phase 2 built 2026-11-29 — bands, generated queries, related expansion and
+watch telemetry.** Phase 1 closeout is `CLOSEOUT-PHASE-1.md`; the Phase 2 design and
+its three review rounds are `PHASE-2-PROPOSAL.md` (rev 4, signed off).
 
 ## Why this exists
 
@@ -22,16 +23,22 @@ resurfacing**, not a channel monoculture. Dedupe is the load-bearing feature.
 
 | Path | What it is |
 |---|---|
-| `CLOSEOUT-PHASE-1.md` | Phase closeout: delivered, runbook, limits, rollback |
-| `verification-phase1-20261129.md` | Test and live-state evidence |
+| `PHASE-2-PROPOSAL.md` | Phase 2 design, three review rounds, 36 findings closed |
+| `PHASE-2-ARCHITECTURE.drawio` | Data-flow diagram (open in draw.io) |
+| `CLOSEOUT-PHASE-1.md` | Phase 1 closeout: delivered, runbook, limits, rollback |
+| `verification-phase1-20261129.md` | Phase 1 test and live-state evidence |
 | `SPEC.md` | The specification: sources, schema, pipeline, failure model, acceptance tests |
 | `DECISIONS.md` | Decision record: design choices, review verdicts, corrections |
 | `freshfeed/` | The program (stdlib Python) |
-| `bin/` | `freshfeed` (run from anywhere) and `freshfeed-open` (push, then FreeTube) |
-| `systemd/` | Unit and timer to copy into `~/.config/systemd/user` |
+| `bin/` | `freshfeed`, `freshfeed-open` (push, then FreeTube), `freshfeed-telemetry` |
+| `systemd/` | Units and timer to copy into `~/.config/systemd/user` |
 | `tools/` | `measure_takeout.py` — baseline metrics from a Takeout export |
-| `tests/` | 28 unit tests and the RSS fixture |
+| `tests/` | 115 unit tests plus RSS and `next` fixtures |
 | `README.md` | This file |
+
+Inside `freshfeed/`, Phase 2 added `corpus.py` (affinity), `bands.py` (quota ledger),
+`queries.py` (generated searches), `expand.py` (related videos), `cdp.py` +
+`telemetry.py` (the sidecar) and `report.py`.
 
 Live data is **not** kept here:
 
@@ -53,11 +60,16 @@ Live data is **not** kept here:
 
 ## Data
 
-The seed comes from a Google Takeout export: `watch-history.html` plus
-`subscriptions.csv`. The export is private and is processed locally; only video IDs,
-timestamps and channel IDs are retained. It is not copied into this project.
+The seed comes from a Google Takeout export: `watch-history.html`,
+`search-history.html` and `subscriptions.csv`. The export is private and is processed
+locally; only video IDs, timestamps and channel IDs are retained. It is not copied
+into this project.
 
 Note: Google produced **HTML** even though JSON was selected. The parser handles both.
+
+Phase 2 also reads, read-only, FreeTube's own `history.db` (titles and descriptions)
+and `subscription-cache.db` (videos already fetched, which are ingested as
+`freetube_cache` and never counted as discovery).
 
 ## Usage
 
@@ -89,8 +101,22 @@ python3 -m freshfeed push --force   # only if you accept it may be overwritten
 
 # inspect
 python3 -m freshfeed stats
-python3 -m freshfeed verify      # asserts the hard guarantees, exits 1 on failure
+python3 -m freshfeed verify      # 9 checks, exits 1 on failure
 python3 -m freshfeed add-channel https://www.youtube.com/channel/UC...
+
+# phase 2: see and explain the day's generated queries
+python3 -m freshfeed queries --explain
+python3 -m freshfeed affinity --rebuild   # rebuild the TF-IDF corpus, print thresholds
+
+# related-video expansion from engaged adjacent-band items
+python3 -m freshfeed expand --dry-run
+
+# watch telemetry sidecar (FreeTube must be running with its DevTools port,
+# which the launcher sets). `--once` samples briefly and exits.
+python3 -m freshfeed telemetry --once
+
+# per-band attention, per-bucket yield, discovery funnel
+python3 -m freshfeed report --days 7
 ```
 
 First run writes `~/.config/freshfeed/config.toml` with defaults; edit it and re-run.
@@ -110,19 +136,44 @@ systemctl --user list-timers freshfeed.timer
 
 Undo with `systemctl --user disable --now freshfeed.timer`.
 
+### Telemetry sidecar
+
+The daily run cannot see what you actually watch. The sidecar attaches to FreeTube's
+DevTools port and records per-video `played_s`, `coverage_s`, `seeks`, `pauses` and
+completion into `watch_sessions`.
+
+```fish
+cp systemd/freshfeed-telemetry.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now freshfeed-telemetry
+systemctl --user status freshfeed-telemetry
+```
+
+FreeTube must be started through the launcher, which passes
+`--remote-debugging-port=0`; Chromium writes the chosen port to
+`~/.config/FreeTube/DevToolsActivePort` and binds **127.0.0.1 only**. A debugger
+attached to the renderer can run JavaScript as you, so the port exists only while
+the app runs, only on loopback, and only if you launch it that way. Undo by disabling
+the unit and removing the flag from `bin/freshfeed-open`.
+
 ## Status
 
-**Phase 1 closed 2026-11-29.** Live and unattended.
+**Phase 2 built and verified 2026-11-29.** 115 tests green.
 
-- 28 unit tests green; `verify` green on all four guarantees.
-- 2,956 channels known (469 active), 6,983 videos stored, 50 served today,
-  52% from never-watched channels.
-- Discovery: 8 buckets, ~100 new videos per morning, no API key.
-- FreeTube: `FreshFeed <date>` playlist (50) plus 133 never-watched subscriptions.
-- Timer next run 06:30, `Persistent=true`.
+- Selection is now a budget ledger: depth / adjacent / novel quotas with a global
+  discovery floor, pool A ≥ 50%, and a per-query weekly cap. Novel is armed only, and
+  only for items whose provenance is a corpus-derived query.
+- Discovery is generated from your own corpus (5,656 watches, 134 searches): depth,
+  PMI bridge and out-of-region/probe families, plus one-hop related expansion that
+  keeps only channels you do not already follow.
+- Verified on a cleaned copy: 50/50 items, discovery floor fully met, pool A 45/50,
+  `verify` V5–V8 green. On a live FreeTube: session captured with 10.7 s played and
+  coverage, id parsed from the real `/watch/<id>` route.
+- `verify` now also fails loudly when discovery stops reaching the feed, when a band
+  drifts, when one query floods, or when the sidecar dies.
 
-Deferred (see `CLOSEOUT-PHASE-1.md`): per-bucket minimum quotas, the optional Data API
-path, a local dismissal UI, FreeTube `history.db` cross-check, phone/TV delivery.
+Still deferred: an in-app dismiss control, phone/TV delivery, and the FreeTube
+upstream telemetry hook (see `PHASE-2-PROPOSAL.md` §12).
 
 ## Tests
 
@@ -132,15 +183,16 @@ python3 -m unittest discover -s tests
 
 ## Install contract
 
-The project folder is referenced by absolute path in three places, because a timer
+The project folder is referenced by absolute path in four places, because a timer
 and a desktop launcher cannot guess it:
 
 - `~/.config/systemd/user/freshfeed.service` — `WorkingDirectory`
+- `~/.config/systemd/user/freshfeed-telemetry.service` — `WorkingDirectory`, `ExecStart`
 - `~/.local/share/applications/freetube-freshfeed.desktop` — `Exec`
 - `~/.local/share/applications/freshfeed.desktop` — `Exec`
 
 `bin/freshfeed-open` resolves its own location, so the launcher survives a move.
-If you move or rename the folder, re-run the timer install (below) and edit the two
+If you move or rename the folder, re-run the unit installs (above) and edit the two
 desktop files. Nothing else depends on the location.
 
 ## Constraints
@@ -150,7 +202,12 @@ desktop files. Nothing else depends on the location.
 - FreeTube's databases are written only while the app is closed, always with a
   backup and a read-back check; the guard refuses otherwise.
 - Every source may fail; the run must still produce a feed or a clear reason it could not.
+- The telemetry sidecar needs a loopback DevTools port on FreeTube. That is a real
+  exposure (an attached debugger can run JavaScript as you) and is accepted only while
+  the app runs, only on 127.0.0.1, and only when launched through the launcher.
 
 ## Git
 
-Not authorized. Nothing to push; this is a local tool until the user says otherwise.
+Authorized 2026-11-29 by the owner. Private remote:
+`https://github.com/staglib/freshfeed-youtube` (branch `main`). Commit per stage with
+the verification result in the message; never commit a change that fails `verify`.

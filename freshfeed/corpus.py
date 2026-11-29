@@ -234,19 +234,23 @@ class Corpus:
             return None
         try:
             data = json.loads(p.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            c = cls.__new__(cls)
+            c.N = int(data["N"])
+            c.df = {t: float(d) for t, d in data["df"].items()}
+            c.idf = {t: float(i) for t, i in data["idf"].items()}
+            c.vocab = set(data["vocab"])
+            c._vectors = [
+                {t: float(w) for t, w in vec.items()} for vec in data["vectors"]
+            ]
+            c._index = defaultdict(list)
+            for t, posts in data["index"].items():
+                c._index[t] = [(int(i), float(w)) for i, w in posts]
+            c._docs = []
+            return c
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError):
+            # A cache written by a different version (or a half-written one) is
+            # discarded, never fatal: the caller rebuilds from the source tables.
             return None
-        c = cls.__new__(cls)
-        c.N = int(data["N"])
-        c.df = {t: float(d) for t, d in data["df"].items()}
-        c.idf = {t: float(i) for t, i in data["idf"].items()}
-        c.vocab = set(data["vocab"])
-        c._vectors = [{t: float(w) for t, w in vec.items()} for vec in data["vectors"]]
-        c._index = defaultdict(list)
-        for t, posts in data["index"].items():
-            c._index[t] = [(int(i), float(w)) for i, w in posts]
-        c._docs = []
-        return c
 
 
 def cache_path_for(db_path: str | Path) -> Path:
@@ -268,11 +272,9 @@ def documents_from_db(conn: sqlite3.Connection) -> list[Document]:
     if _table_exists(conn, "searches"):
         for row in conn.execute("SELECT query FROM searches WHERE query IS NOT NULL"):
             docs.append(Document(row["query"], SOURCE_WEIGHTS["search"]))
-    if _table_exists(conn, "watched") and _table_exists(conn, "videos"):
+    if _table_exists(conn, "watched"):
         for row in conn.execute(
-            "SELECT DISTINCT v.title FROM videos v "
-            "JOIN watched w ON w.video_id = v.video_id "
-            "WHERE v.title IS NOT NULL AND v.title != ''"
+            "SELECT DISTINCT title FROM watched WHERE title IS NOT NULL AND title != ''"
         ):
             docs.append(Document(row["title"], SOURCE_WEIGHTS["watch"]))
     if _table_exists(conn, "channels"):

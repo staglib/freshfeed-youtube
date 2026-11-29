@@ -41,8 +41,8 @@ def render_report(
         ).fetchone()[0]
         srows = conn.execute(
             "SELECT coverage_s, duration_s, played_s, completed "
-            "FROM watch_sessions WHERE band = ?",
-            (band,),
+            "FROM watch_sessions WHERE band = ? AND started_at >= ?",
+            (band, window_start),
         ).fetchall()
         attns: list[float] = []
         playeds: list[float] = []

@@ -48,6 +48,7 @@ class WatchEvent:
     video_id: str | None
     channel_id: str | None
     when: datetime | None
+    title: str | None = None
 
 
 @dataclass
@@ -78,15 +79,17 @@ class _CellParser(HTMLParser):
     """Streaming extractor for Takeout's content-cell blocks.
 
     Handles nested elements by tracking div depth, so a cell that contains an
-    inner <div> is not truncated at the first closing tag.
+    inner <div> is not truncated at the first closing tag.  Links are recorded
+    as ``(href, anchor_text)`` pairs so the video title can be recovered.
     """
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
-        self.cells: list[tuple[list[str], str]] = []
+        self.cells: list[tuple[list[tuple[str, str]], str]] = []
         self._depth: int | None = None
-        self._links: list[str] = []
+        self._links: list[list[str]] = []
         self._text: list[str] = []
+        self._in_a = False
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
@@ -99,9 +102,13 @@ class _CellParser(HTMLParser):
             else:
                 self._depth += 1
         elif tag == "a" and self._depth is not None:
-            self._links.append(attrs.get("href") or "")
+            self._links.append([attrs.get("href") or "", ""])
+            self._in_a = True
 
     def handle_endtag(self, tag):
+        if tag == "a" and self._in_a:
+            self._in_a = False
+            return
         if tag != "div" or self._depth is None:
             return
         if self._depth == 0:
@@ -111,8 +118,11 @@ class _CellParser(HTMLParser):
             self._depth -= 1
 
     def handle_data(self, data):
-        if self._depth is not None:
-            self._text.append(data)
+        if self._depth is None:
+            return
+        self._text.append(data)
+        if self._in_a and self._links:
+            self._links[-1][1] += data
 
 
 def iter_history_html(path: str | Path, chunk_size: int = 1 << 20):
@@ -129,18 +139,20 @@ def iter_history_html(path: str | Path, chunk_size: int = 1 << 20):
     for links, text in parser.cells:
         video_id = None
         channel_id = None
-        for href in links:
+        title = None
+        for href, anchor in links:
             if video_id is None:
                 match = VID.search(href)
                 if match:
                     video_id = match.group(1)
+                    title = anchor.strip() or None
             if channel_id is None:
                 match = CHAN.search(href)
                 if match:
                     channel_id = match.group(1)
         if not video_id:
             continue  # removed videos, ads, "Products: YouTube" explainers
-        yield WatchEvent(video_id, channel_id, _parse_html_date(text))
+        yield WatchEvent(video_id, channel_id, _parse_html_date(text), title)
 
 
 def iter_json_array(path: str | Path, chunk_size: int = 1 << 20):
@@ -236,6 +248,7 @@ def iter_history_json(path: str | Path):
             video_id=match.group(1),
             channel_id=channel_id,
             when=_parse_iso(str(obj.get("time", ""))),
+            title=obj.get("title") or None,
         )
 
 
@@ -313,7 +326,7 @@ def iter_searches_html(path: str | Path):
 
     for links, text in parser.cells:
         query = None
-        for href in links:
+        for href, _anchor in links:
             match = SEARCH_Q.search(href)
             if match:
                 query = _decode_query(match.group(1))
