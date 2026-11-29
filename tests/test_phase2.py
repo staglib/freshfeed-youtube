@@ -701,3 +701,22 @@ class TestConfigLoad(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestFillTargets(unittest.TestCase):
+    """The query budget splitter (sign-off LOW: guard the division)."""
+
+    def test_all_zero_minimums_do_not_divide_by_zero(self):
+        from freshfeed import queries
+
+        self.assertEqual(queries._fill_targets((0, 0, 0), 24), (0, 0, 0))
+
+    def test_minimums_are_floors_not_caps(self):
+        from freshfeed import queries
+
+        self.assertEqual(queries._fill_targets((6, 6, 4), 24), (9, 9, 6))
+
+    def test_minimums_above_budget_returned_unchanged(self):
+        from freshfeed import queries
+
+        self.assertEqual(queries._fill_targets((10, 10, 10), 24), (10, 10, 10))

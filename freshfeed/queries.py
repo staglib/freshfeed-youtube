@@ -231,6 +231,8 @@ def _fill_targets(mins: tuple[int, int, int], budget: int) -> tuple[int, int, in
     floors, not caps, so a rich corpus can use the full ``max_queries`` budget.
     """
     total_min = sum(mins)
+    if total_min <= 0:
+        return (0, 0, 0)
     if total_min >= budget:
         return mins
     remaining = budget - total_min
