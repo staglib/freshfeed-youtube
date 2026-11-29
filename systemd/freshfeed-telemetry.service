@@ -11,3 +11,6 @@ WorkingDirectory=%h/Documents/opencode-projects/freshfeed-youtube
 ExecStart=%h/Documents/opencode-projects/freshfeed-youtube/bin/freshfeed-telemetry
 Restart=on-failure
 RestartSec=5
+
+[Install]
+WantedBy=default.target
