@@ -469,11 +469,21 @@ class TestSelection(unittest.TestCase):
             self._add(f"UC{s * 22}", n=2)
         sel = select.select(self.conn, self.cfg, self.now, target=5)
         select.mark_served(self.conn, sel.items, "2026-11-29")
-        results = cli.verify(self.conn, self.cfg)
+        # verify() now also checks V5-V9. This Phase-1 flow has no discovery
+        # rows (V5 is only defined once a bands run has happened) and must not
+        # read the live FreeTube history.db, so zero the floor and point V9 at
+        # an absent history file. The Phase-1 guarantees under test are the
+        # same.
+        self.cfg.bands.discovery_floor = 0
+        results = cli.verify(
+            self.conn, self.cfg, history_db_path="/nonexistent/history.db"
+        )
         self.assertTrue(all(ok for _, ok, _ in results), results)
 
         db.add_watched(self.conn, sel.items[0].video_id, None, "test")
-        results = cli.verify(self.conn, self.cfg)
+        results = cli.verify(
+            self.conn, self.cfg, history_db_path="/nonexistent/history.db"
+        )
         self.assertFalse(all(ok for _, ok, _ in results))
 
     def test_no_second_video_from_same_channel_same_day(self):

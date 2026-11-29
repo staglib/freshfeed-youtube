@@ -20,9 +20,11 @@ from . import (
     corpus,
     db,
     discover,
+    expand,
     freetube,
     queries,
     render,
+    report,
     rss,
     select,
     takeout,
@@ -345,6 +347,16 @@ def cmd_run(args: argparse.Namespace) -> int:
                 f"{', '.join(disc_errors[:4])}",
                 file=sys.stderr,
             )
+    if not args.no_fetch and cfg.expand.enabled:
+        result = expand.expand(conn, cfg, now=now)
+        if result.kept:
+            print(f"expand     {result.kept} related kept ({result.seeds} seeds)")
+        if result.errors:
+            print(
+                f"expand     {len(result.errors)} seeds failed: "
+                f"{', '.join(result.errors[:4])}",
+                file=sys.stderr,
+            )
     if args.no_fetch:
         print(f"skip fetch (--no-fetch): {len(targets)} channels would be polled")
     elif targets:
@@ -422,6 +434,19 @@ def cmd_run(args: argparse.Namespace) -> int:
             if sel and sel.items:
                 bands.mark_served(conn, sel, today)
                 db.set_rule(conn, f"warn:{today}", json.dumps(sel.warnings))
+                db.set_rule(conn, f"quota:{today}", json.dumps(sel.quota))
+                if sel.thresholds is not None:
+                    db.set_rule(
+                        conn,
+                        f"thresholds:{today}",
+                        json.dumps(
+                            {
+                                "depth_min": sel.thresholds.depth_min,
+                                "novel_max": sel.thresholds.novel_max,
+                                "weak_supply": sel.thresholds.weak_supply,
+                            }
+                        ),
+                    )
                 conn.commit()
         else:
             sel = select.select(conn, cfg, now, target=gap, day=today)
@@ -490,9 +515,24 @@ def cmd_verify(args: argparse.Namespace) -> int:
     return 1 if bad else 0
 
 
-def verify(conn: sqlite3.Connection, cfg: config.Config) -> list[tuple[str, bool, str]]:
-    """Check the hard guarantees against the live database."""
+def verify(
+    conn: sqlite3.Connection,
+    cfg: config.Config,
+    now: datetime | None = None,
+    history_db_path: str | None = None,
+) -> list[tuple[str, bool, str]]:
+    """Check the hard guarantees (Phase 1) plus V5-V9 against the database.
+
+    Denominators come from the database (actually served items in the window),
+    never from ``7 * target_items``.
+    """
     out: list[tuple[str, bool, str]] = []
+    now = now or datetime.now(timezone.utc)
+    bands_cfg = cfg.bands
+    window_start = (now - timedelta(days=6)).strftime("%Y-%m-%d")
+    days = [(now - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(7)]
+
+    # --- Phase 1 (unchanged) -------------------------------------------
 
     n = conn.execute(
         "SELECT COUNT(*) FROM videos v JOIN watched w ON w.video_id = v.video_id "
@@ -508,21 +548,21 @@ def verify(conn: sqlite3.Connection, cfg: config.Config) -> list[tuple[str, bool
     ).fetchone()[0]
     out.append(("per-channel per-day cap", n == 0, f"{n} violations"))
 
-    days = conn.execute(
+    days_served = conn.execute(
         "SELECT served_on, COUNT(*) AS total, SUM(served_pool = 'A') AS pool_a "
         "FROM videos WHERE served_on IS NOT NULL "
         "GROUP BY served_on ORDER BY served_on DESC LIMIT 7"
     ).fetchall()
-    if days:
+    if days_served:
 
         def share(row) -> float:
             return (row["pool_a"] or 0) / row["total"] if row["total"] else 0.0
 
-        worst = min(days, key=share)
+        worst = min(days_served, key=share)
         ok = share(worst) >= cfg.min_unwatched_pct
         out.append(
             (
-                f"pool A share, last {len(days)}d",
+                f"pool A share, last {len(days_served)}d",
                 ok,
                 f"worst {share(worst):.0%} of {worst['total']} on {worst['served_on']}",
             )
@@ -530,11 +570,214 @@ def verify(conn: sqlite3.Connection, cfg: config.Config) -> list[tuple[str, bool
     else:
         out.append(("pool A share", False, "nothing served yet"))
 
-    since = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+    since = (now - timedelta(days=1)).isoformat()
     failed = conn.execute(
         "SELECT COUNT(*) FROM runs WHERE error IS NOT NULL AND ts >= ?", (since,)
     ).fetchone()[0]
     out.append(("source errors in last 24h", failed == 0, f"{failed} failed runs"))
+
+    # --- V5: discovery reaches the feed ---------------------------------
+
+    floor = bands_cfg.discovery_floor
+    need_per_day = (floor + 1) // 2  # ceil(floor / 2)
+    per_day = {
+        r["served_on"]: r["n"]
+        for r in conn.execute(
+            "SELECT served_on, COUNT(*) AS n FROM videos "
+            "WHERE served_on >= ? AND source IN ('discover', 'related') "
+            "GROUP BY served_on",
+            (window_start,),
+        )
+    }
+    served_days = {
+        r["served_on"]
+        for r in conn.execute(
+            "SELECT DISTINCT served_on FROM videos "
+            "WHERE served_on >= ? AND served_on IS NOT NULL",
+            (window_start,),
+        )
+    }
+    week_total = sum(per_day.values())
+    # A day with nothing served at all is not a floor failure — it is a day no
+    # run happened (the Phase 1 "source errors in last 24h" check covers that).  The weekly total is
+    # pro-rated by how many of the 7 window days actually have served items, so
+    # a single served day is not held to a full week's 5*floor.  For a complete
+    # window the factor is 7/7 and expect_total is 5*floor again; the factor 5
+    # (not 7) tolerates a couple of short days — the floor is a weekly budget,
+    # not a daily promise.
+    if not served_days:
+        out.append(("V5 discovery reaches feed", False, "no items served in window"))
+    else:
+        # ceil(5 * floor * len(served_days) / 7)
+        expect_total = (5 * floor * len(served_days) + 6) // 7
+        ordered = sorted(served_days, reverse=True)
+        short_days = [d for d in ordered if per_day.get(d, 0) < need_per_day]
+        ok = not short_days and week_total >= expect_total
+        detail = (
+            "days "
+            + ", ".join(f"{d}={per_day.get(d, 0)}" for d in ordered)
+            + f"; week {week_total}/{expect_total} over {len(served_days)}d"
+        )
+        out.append(("V5 discovery reaches feed", ok, detail))
+
+    # --- V6a: band split vs logged quota --------------------------------
+
+    drift = []
+    quota_days = 0
+    for d in days:
+        raw = db.get_rule(conn, f"quota:{d}")
+        if not raw:
+            continue
+        try:
+            quota = json.loads(raw)
+        except ValueError:
+            continue
+        quota_days += 1
+        actual = {
+            r["band"]: r["n"]
+            for r in conn.execute(
+                "SELECT band, COUNT(*) AS n FROM videos "
+                "WHERE served_on = ? AND band IS NOT NULL GROUP BY band",
+                (d,),
+            )
+        }
+        for band, q in quota.items():
+            if q <= 0:  # not armed
+                continue
+            if abs(actual.get(band, 0) - q) > 3:
+                drift.append(f"{d}:{band}={actual.get(band, 0)}/{q}")
+    if quota_days == 0:
+        out.append(("V6a band split", True, "no bands run logged"))
+    else:
+        out.append(
+            ("V6a band split", not drift, "; ".join(drift) if drift else "within ±3")
+        )
+
+    # --- V6b: pool A >= 50% and no pool A short warning ------------------
+
+    served_total = conn.execute(
+        "SELECT COUNT(*) FROM videos WHERE served_on >= ?", (window_start,)
+    ).fetchone()[0]
+    pool_a = conn.execute(
+        "SELECT COUNT(*) FROM videos WHERE served_on >= ? AND served_pool = 'A'",
+        (window_start,),
+    ).fetchone()[0]
+    pool_a_share = pool_a / served_total if served_total else 0.0
+    short_warns = []
+    for d in days:
+        raw = db.get_rule(conn, f"warn:{d}")
+        if not raw:
+            continue
+        try:
+            for msg in json.loads(raw):
+                if "pool A short" in msg:
+                    short_warns.append(d)
+        except ValueError:
+            pass
+    ok = pool_a_share >= bands_cfg.pool_a_min_pct and not short_warns
+    out.append(
+        (
+            "V6b pool A interaction",
+            ok,
+            f"share {pool_a_share:.0%} ({pool_a}/{served_total})"
+            + (f"; short on {','.join(short_warns)}" if short_warns else ""),
+        )
+    )
+
+    # --- V7: query concentration ----------------------------------------
+
+    over = []
+    if served_total:
+        cap = bands_cfg.per_query_week_cap * served_total
+        for r in conn.execute(
+            "SELECT bucket, COUNT(*) AS n FROM videos "
+            "WHERE served_on >= ? AND bucket IS NOT NULL GROUP BY bucket",
+            (window_start,),
+        ):
+            if r["n"] > cap:
+                over.append(f"{r['bucket']}={r['n']}")
+    out.append(("V7 query concentration", not over, "; ".join(over) if over else "ok"))
+
+    # --- V8: threshold sanity -------------------------------------------
+
+    thr_logs = []
+    for d in sorted(days):
+        raw = db.get_rule(conn, f"thresholds:{d}")
+        if not raw:
+            continue
+        try:
+            thr_logs.append((d, json.loads(raw)))
+        except ValueError:
+            continue
+    dlo, dhi = bands_cfg.depth_clamp
+    nlo, nhi = bands_cfg.novel_clamp
+    bad = []
+    for d, t in thr_logs:
+        dm = t.get("depth_min")
+        nm = t.get("novel_max")
+        if dm is None or not (dlo <= dm <= dhi):
+            bad.append(f"{d}:depth_min={dm}")
+        if nm is None or not (nlo <= nm <= nhi):
+            bad.append(f"{d}:novel_max={nm}")
+    unstable = []
+    for (d1, t1), (d2, t2) in zip(thr_logs, thr_logs[1:]):
+        if abs((t1.get("depth_min") or 0) - (t2.get("depth_min") or 0)) > 0.10:
+            unstable.append(f"{d1}->{d2}:depth_min")
+        if abs((t1.get("novel_max") or 0) - (t2.get("novel_max") or 0)) > 0.10:
+            unstable.append(f"{d1}->{d2}:novel_max")
+    weak_streak = 0
+    weak3 = False
+    for _, t in thr_logs:
+        weak_streak = weak_streak + 1 if t.get("weak_supply") else 0
+        if weak_streak >= 3:
+            weak3 = True
+    if not thr_logs:
+        out.append(("V8 threshold sanity", True, "no thresholds logged"))
+    else:
+        problems = bad + unstable + (["weak_supply 3 days running"] if weak3 else [])
+        out.append(
+            (
+                "V8 threshold sanity",
+                not problems,
+                "; ".join(problems) if problems else "ok",
+            )
+        )
+
+    # --- V9: telemetry liveness -----------------------------------------
+
+    hist_path = Path(history_db_path or "~/.config/FreeTube/history.db").expanduser()
+    hist_moved = False
+    if hist_path.exists():
+        mtime = datetime.fromtimestamp(hist_path.stat().st_mtime, tz=timezone.utc)
+        hist_moved = mtime >= now - timedelta(hours=48)
+    attached = True
+    if hist_moved:
+        since48 = (now - timedelta(hours=48)).isoformat()
+        attached = len(db.sessions_since(conn, since48)) > 0
+    sessions = conn.execute(
+        "SELECT video_id FROM watch_sessions WHERE video_id IS NOT NULL"
+    ).fetchall()
+    matched = 0
+    for s in sessions:
+        vid = s["video_id"]
+        served = conn.execute(
+            "SELECT 1 FROM videos WHERE video_id = ? AND served_on IS NOT NULL",
+            (vid,),
+        ).fetchone()
+        watched = conn.execute(
+            "SELECT 1 FROM watched WHERE video_id = ?", (vid,)
+        ).fetchone()
+        if served or watched:
+            matched += 1
+    match_rate = matched / len(sessions) if sessions else 1.0
+    ok = attached and match_rate >= 0.80
+    out.append(
+        (
+            "V9 telemetry liveness",
+            ok,
+            f"history moved={hist_moved} attached={attached} id-match {match_rate:.0%}",
+        )
+    )
 
     return out
 
@@ -782,6 +1025,31 @@ def cmd_affinity(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_expand(args: argparse.Namespace) -> int:
+    cfg = config.load(args.config)
+    conn = _connect(cfg)
+    result = expand.expand(conn, cfg, dry_run=args.dry_run)
+    if args.dry_run:
+        print(f"seeds     {result.seeds}")
+        print(f"fetched   {result.fetched}")
+        print(f"would keep {result.kept} (dry run, nothing written)")
+        return 0
+    conn.commit()
+    print(f"seeds     {result.seeds}")
+    print(f"fetched   {result.fetched}")
+    print(f"kept      {result.kept}")
+    if result.errors:
+        print(f"failed    {len(result.errors)}: {', '.join(result.errors[:4])}")
+    return 0
+
+
+def cmd_report(args: argparse.Namespace) -> int:
+    cfg = config.load(args.config)
+    conn = _connect(cfg)
+    sys.stdout.write(report.render_report(conn, cfg, days=args.days))
+    return 0
+
+
 def cmd_add_channel(args: argparse.Namespace) -> int:
     cfg = config.load(args.config)
     conn = _connect(cfg)
@@ -858,6 +1126,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--rebuild", action="store_true", help="ignore the cache and rebuild"
     )
     af.set_defaults(func=cmd_affinity)
+
+    ex = sub.add_parser("expand", help="related-video expansion from served seeds")
+    ex.add_argument("--dry-run", action="store_true", help="count without writing")
+    ex.set_defaults(func=cmd_expand)
+
+    rp = sub.add_parser("report", help="band/query attention report")
+    rp.add_argument("--days", type=int, default=7, help="window in days (default 7)")
+    rp.set_defaults(func=cmd_report)
 
     di = sub.add_parser("dismiss", help="never offer this video again")
     di.add_argument("video", help="video id or URL")

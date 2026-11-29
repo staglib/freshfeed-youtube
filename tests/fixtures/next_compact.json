@@ -1,0 +1,121 @@
+{
+ "_capture": "Captured 2026-11-29 from youtubei/v1/next (WEB lockupViewModel; TVHTML5_SIMPLY_EMBEDDED_PLAYER compactVideoRenderer). Trimmed renderers for tests; no network.",
+ "compacts": [
+  {
+   "compactVideoRenderer": {
+    "videoId": "E8gmARGvPlI",
+    "thumbnail": {
+     "thumbnails": [
+      {
+       "url": "https://i.ytimg.com/vi/E8gmARGvPlI/default.jpg",
+       "width": 120,
+       "height": 90
+      },
+      {
+       "url": "https://i.ytimg.com/vi/E8gmARGvPlI/mqdefault.jpg",
+       "width": 320,
+       "height": 180
+      },
+      {
+       "url": "https://i.ytimg.com/vi/E8gmARGvPlI/hqdefault.jpg",
+       "width": 480,
+       "height": 360
+      },
+      {
+       "url": "https://i.ytimg.com/vi/E8gmARGvPlI/sddefault.jpg",
+       "width": 640,
+       "height": 480
+      },
+      {
+       "url": "https://i.ytimg.com/vi/E8gmARGvPlI/maxresdefault.jpg",
+       "width": 1920,
+       "height": 1080
+      }
+     ]
+    },
+    "title": {
+     "runs": [
+      {
+       "text": "Wham! - Last Christmas (Official Video)"
+      }
+     ]
+    },
+    "longBylineText": {
+     "runs": [
+      {
+       "text": "WHAM!",
+       "navigationEndpoint": {
+        "browseEndpoint": {
+         "browseId": "UCT41vlFeZ_asAUCY7BOiJVQ",
+         "canonicalBaseUrl": "/channel/UCT41vlFeZ_asAUCY7BOiJVQ"
+        }
+       }
+      }
+     ]
+    },
+    "viewCountText": {
+     "runs": [
+      {
+       "text": "1,150,247,719 views"
+      }
+     ]
+    },
+    "lengthText": {
+     "runs": [
+      {
+       "text": "4:39"
+      }
+     ]
+    },
+    "navigationEndpoint": {
+     "watchEndpoint": {
+      "videoId": "E8gmARGvPlI"
+     }
+    },
+    "shortBylineText": {
+     "runs": [
+      {
+       "text": "WHAM!",
+       "navigationEndpoint": {
+        "browseEndpoint": {
+         "browseId": "UCT41vlFeZ_asAUCY7BOiJVQ",
+         "canonicalBaseUrl": "/channel/UCT41vlFeZ_asAUCY7BOiJVQ"
+        }
+       }
+      }
+     ]
+    },
+    "channelThumbnail": {
+     "thumbnails": [
+      {
+       "url": "https://yt3.ggpht.com/x2cKVzVCXgbUsGmpDO1S-buajj63_f76EGGQh7QP-V8q3eBgcqK36RJ21NUZ-J96PwKlj9BCdg=s88-c-k-c0x00ffffff-no-rj",
+       "width": 68,
+       "height": 68
+      }
+     ]
+    },
+    "shortViewCountText": {
+     "runs": [
+      {
+       "text": "1.1B views"
+      }
+     ]
+    },
+    "thumbnailOverlays": [
+     {
+      "thumbnailOverlayTimeStatusRenderer": {
+       "text": {
+        "runs": [
+         {
+          "text": "4:39"
+         }
+        ]
+       },
+       "style": "DEFAULT"
+      }
+     }
+    ]
+   }
+  }
+ ]
+}
