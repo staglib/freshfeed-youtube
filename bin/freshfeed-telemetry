@@ -1,0 +1,5 @@
+#!/bin/sh
+# Run the FreshFeed watch telemetry sidecar from anywhere.
+set -eu
+cd "$(dirname "$0")/.." || exit 1
+exec python3 -m freshfeed telemetry "$@"

@@ -26,6 +26,7 @@ from . import (
     rss,
     select,
     takeout,
+    telemetry,
 )
 
 
@@ -757,6 +758,11 @@ def cmd_queries(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_telemetry(args: argparse.Namespace) -> int:
+    cfg = config.load(args.config)
+    return telemetry.run(cfg, once=args.once)
+
+
 def cmd_affinity(args: argparse.Namespace) -> int:
     cfg = config.load(args.config)
     conn = _connect(cfg)
@@ -876,6 +882,16 @@ def build_parser() -> argparse.ArgumentParser:
 
     v = sub.add_parser("verify", help="check the hard guarantees")
     v.set_defaults(func=cmd_verify)
+
+    te = sub.add_parser(
+        "telemetry", help="watch-telemetry sidecar (daemon, or one pass with --once)"
+    )
+    te.add_argument(
+        "--once",
+        action="store_true",
+        help="attach once, sample a few seconds, print a summary, exit",
+    )
+    te.set_defaults(func=cmd_telemetry)
 
     pu = sub.add_parser("push", help="add today's picks as a FreeTube playlist")
     pu.add_argument("--day", help="YYYY-MM-DD (default: today)")

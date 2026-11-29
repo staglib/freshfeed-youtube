@@ -59,6 +59,7 @@ class TelemetryConfig:
     min_session_s: int = 5
     count_as_watched_s: int = 30
     count_as_watched_frac: float = 0.5
+    port: int = 0  # explicit override for testing; 0 = read DevToolsActivePort
 
 
 @dataclass
@@ -264,6 +265,7 @@ def load(path: str | None = None) -> Config:
             count_as_watched_frac=float(
                 telemetry_raw.get("count_as_watched_frac", 0.5)
             ),
+            port=int(telemetry_raw.get("port", 0)),
         ),
     )
     return cfg

@@ -79,6 +79,25 @@ CREATE TABLE IF NOT EXISTS runs (
   kept    INTEGER,
   error   TEXT
 );
+
+CREATE TABLE IF NOT EXISTS watch_sessions (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  video_id   TEXT,
+  started_at TEXT NOT NULL,
+  ended_at   TEXT,
+  duration_s REAL,
+  played_s   REAL NOT NULL DEFAULT 0,
+  coverage_s REAL NOT NULL DEFAULT 0,
+  max_pos_s  REAL NOT NULL DEFAULT 0,
+  seeks      INTEGER NOT NULL DEFAULT 0,
+  pauses     INTEGER NOT NULL DEFAULT 0,
+  completed  INTEGER NOT NULL DEFAULT 0,
+  served_on  TEXT,
+  band       TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_sessions_video ON watch_sessions(video_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_start ON watch_sessions(started_at);
 """
 
 
@@ -286,3 +305,59 @@ def log_run(
         "INSERT INTO runs (ts, source, fetched, kept, error) VALUES (?, ?, ?, ?, ?)",
         (utcnow(), source, fetched, kept, error),
     )
+
+
+def add_session(
+    conn: sqlite3.Connection,
+    video_id: str | None,
+    started_at: str,
+    ended_at: str | None,
+    duration_s: float | None,
+    played_s: float,
+    coverage_s: float,
+    max_pos_s: float,
+    seeks: int,
+    pauses: int,
+    completed: int,
+) -> int:
+    """Insert one watch session, linking ``served_on``/``band`` when known.
+
+    ``video_id`` may be ``None`` (the route could not be parsed).  Returns the
+    new row's id.
+    """
+    row = None
+    if video_id is not None:
+        row = conn.execute(
+            "SELECT served_on, band FROM videos WHERE video_id = ?", (video_id,)
+        ).fetchone()
+    served_on = row["served_on"] if row else None
+    band = row["band"] if row else None
+    cur = conn.execute(
+        """INSERT INTO watch_sessions
+           (video_id, started_at, ended_at, duration_s, played_s, coverage_s,
+            max_pos_s, seeks, pauses, completed, served_on, band)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            video_id,
+            started_at,
+            ended_at,
+            duration_s,
+            played_s,
+            coverage_s,
+            max_pos_s,
+            seeks,
+            pauses,
+            completed,
+            served_on,
+            band,
+        ),
+    )
+    return cur.lastrowid
+
+
+def sessions_since(conn: sqlite3.Connection, since: str) -> list[sqlite3.Row]:
+    """Watch sessions that started at or after ``since`` (ISO timestamp)."""
+    return conn.execute(
+        "SELECT * FROM watch_sessions WHERE started_at >= ? ORDER BY started_at",
+        (since,),
+    ).fetchall()
