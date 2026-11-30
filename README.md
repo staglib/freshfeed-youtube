@@ -160,6 +160,30 @@ probability), and the channel's **imported Takeout history** — labelled as imp
 because the feed no longer tracks live watches. Durations come free: the language check
 already calls yt-dlp once per video, and the same call now prints `%(duration)s`.
 
+### Local page: thumbs and knobs
+
+A static file cannot record a click, so the feedback loop needs a small server:
+
+```fish
+python3 -m freshfeed serve --port 8765 --open
+```
+
+It binds **127.0.0.1 only**, reads a token from
+`~/.local/state/freshfeed/web-token` (0600, created on first run) and injects it
+into the page it serves. A `file://` copy of `today.html` stays a plain page: the
+vote buttons are inert without that token.
+
+- 👍 raises the channel's items' position in the next selection.
+- 👎 removes the **channel** from the candidate pool — a signal about the source,
+  not just the one video.
+- Tier-1 knobs can be set from `/api/knobs` / `/api/knob`: the exploration triple,
+  the discovery floor, the strictness clamp, `target_items` and
+  `max_per_channel`. A change is stored as an override in the database (never by
+  rewriting your TOML) and recorded in `config_audit`.
+
+Right now the server exposes the API and the page's thumbs; a full settings panel
+is still on the backlog.
+
 ### Language verification
 
 Each served item's audio language is checked with yt-dlp (cached in

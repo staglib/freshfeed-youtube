@@ -122,7 +122,10 @@ count, and the generated-query list with provenance (pin, unpin, edit one query)
 `target_items`, `max_age_days`, telemetry thresholds (`min_session_s`,
 `count_as_watched_s`, `count_as_watched_frac`), scheduler pause / run-now.
 
-### Per-item feedback: thumbs up / down (owner, 2026-11-30)
+### Per-item feedback: thumbs up / down (owner, 2026-11-30) — SHIPPED 2026-11-30
+
+Implemented as `freshfeed serve`: loopback server, token, 👎 suppresses the
+channel, 👍 lifts it. The settings panel over the same API is still open.
 
 The engine currently learns only from what is *watched*, and the watch sidecar is
 gone, so it learns from almost nothing. The owner wants a **thumbs up / thumbs

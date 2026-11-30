@@ -627,3 +627,28 @@ day ran degraded.
   being used, so a bilingual channel cannot hide a video behind one language.
 - **Visible.** A block or a cooldown writes one warning on the page ("language
   check paused after a YouTube block …"), not one per item.
+
+## 2026-11-30 — Local serve: thumbs up/down and tier-1 knobs
+
+The static page cannot record a click, and the watch sidecar is gone, so the feed
+learned from almost nothing. `freshfeed serve` is a stdlib `ThreadingHTTPServer`
+on 127.0.0.1 with no dependency and nothing exposed to the network.
+
+- **Token, not trust.** A 0600 token file is injected into the page the server
+  serves as `data-feedback-token`; writes need `X-FreshFeed-Token`. The Host
+  header must be a loopback name, which blocks DNS rebinding. The token never
+  appears in a URL, so it cannot leak through history or a referrer.
+- **Feedback is a signal about the source.** 👎 removes the channel from the
+  candidate pool (both the bands engine and the legacy selector); 👍 sorts that
+  channel's items first inside their bucket. Both are visible in the query, not
+  hidden magic.
+- **Knobs are overrides, never file rewrites.** `POST /api/knob` validates against
+  `config.KNOBS`, stores `override:<name>` in `rules` and appends a
+  `config_audit` row. `config.load` applies overrides only for a config that owns
+  a database, so a throwaway config cannot inherit the live knobs (this was a real
+  bug the first version had).
+- **Why not a form POST.** The page uses `fetch` with an explicit header, so a
+  cross-site form cannot submit a verdict without the token.
+
+Not built yet: a settings panel in the page (the API exists), and per-item
+"more like this" separate from a channel vote.
