@@ -189,9 +189,6 @@ class TestReviewRegressions(unittest.TestCase):
         self.assertEqual(rules.theme_cap, shipped.theme_cap)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class _Corpus:
     def affinity(self, title):
@@ -232,3 +229,6 @@ class TestEnabledGate(unittest.TestCase):
         # one of the two Pop!_OS items survives, not both
         self.assertEqual(len(ids & {"v1", "v2"}), 1)
         self.assertIn("v3", ids)
+
+if __name__ == "__main__":
+    unittest.main()

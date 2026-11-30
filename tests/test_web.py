@@ -212,9 +212,6 @@ class FeedbackEffect(unittest.TestCase):
         self.assertEqual(sel.items[0].video_id, "v1")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class Migration(unittest.TestCase):
     def test_old_feedback_table_without_channel_id_is_rebuilt(self):
@@ -260,3 +257,6 @@ class Migration(unittest.TestCase):
         row = conn.execute("SELECT video_id, verdict, ts FROM feedback").fetchone()
         conn.close()
         self.assertEqual((row["video_id"], row["verdict"]), ("v1", "down"))
+
+if __name__ == "__main__":
+    unittest.main()

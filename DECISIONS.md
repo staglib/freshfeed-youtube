@@ -698,3 +698,24 @@ fixed:
 
 Muting is derived from the feedback rows, not a separate flag, so there is one
 source of truth and `freshfeed knobs --clear-feedback` resets everything.
+
+## 2026-11-30 — A vote must say whether it was saved
+
+The owner clicked 👍 and reported "zero feedback if anything actually registered".
+A changed glyph is not feedback. Now:
+
+- each item carries a status line that reads **"Saving…"**, then **"Saved: more
+  from this channel"** or **"Saved: less like this"**, in colour;
+- on failure it says **"NOT saved — the vote server is not answering"** and a page
+  banner appears, so a dead server can never look like a successful click;
+- on load the page fetches `/api/feedback` and restores every saved verdict, so a
+  reload never looks like it forgot;
+- the header shows "votes live" when the page is being served.
+
+The item row also gained `data-video`, which the restore path needs — without it a
+reload silently showed nothing.
+
+The GLM sweep found no regressions (`regressions: none found`). Its three low
+findings are fixed here too: a non-ASCII token header returned a dropped
+connection instead of 403; token injection depended on a literal `<body ` in the
+page; and three test files kept `unittest.main()` above later test classes.

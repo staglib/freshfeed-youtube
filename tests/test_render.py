@@ -168,9 +168,6 @@ class TestPicksForDayContext(unittest.TestCase):
             conn.close()
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class TestMergeWarnings(unittest.TestCase):
     def test_same_kind_is_replaced_not_duplicated(self):
@@ -226,6 +223,13 @@ class TestVoteUi(unittest.TestCase):
         self.assertEqual(doc.count('data-vote="down"'), 1)
         self.assertIn('class="vote js-only"', doc)
 
+    def test_item_carries_the_video_id_and_a_visible_status_slot(self):
+        doc = _render([_pick()])
+        self.assertIn('data-video="vid00000001"', doc)
+        self.assertIn("data-vote-status", doc)
+        self.assertIn('id="vote-live"', doc)
+        self.assertIn('id="vote-error"', doc)
+
     def test_a_file_copy_is_told_why_votes_are_off(self):
         doc = _render([_pick()])
         self.assertIn('id="vote-hint"', doc)
@@ -261,3 +265,6 @@ class TestPlayLinks(unittest.TestCase):
     def test_enter_opens_the_anchor_not_the_clean_url(self):
         self.assertIn('querySelector(".title a")', render.JS)
         self.assertNotIn("window.open(items[active].dataset.url", render.JS)
+
+if __name__ == "__main__":
+    unittest.main()

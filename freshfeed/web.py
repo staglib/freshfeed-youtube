@@ -92,8 +92,8 @@ class Handler(BaseHTTPRequestHandler):
         if not _host_ok(self.headers.get("Host", "")):
             self._json(403, {"error": "loopback only"})
             return False
-        supplied = self.headers.get("X-FreshFeed-Token") or ""
-        if not secrets.compare_digest(supplied, self.token):
+        supplied = (self.headers.get("X-FreshFeed-Token") or "").encode("utf-8", "replace")
+        if not secrets.compare_digest(supplied, self.token.encode()):
             self._json(403, {"error": "bad token"})
             return False
         origin = self.headers.get("Origin")
@@ -119,13 +119,29 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(404, {"error": "no page yet; run `freshfeed run`"})
                 return
             html = page.read_text(encoding="utf-8")
-            # Tell the page it can record votes, and how to authenticate.
-            html = html.replace(
-                "<body ",
-                f'<body data-feedback-token="{self.token}" ',
-                1,
-            )
+            # Tell the page it can record votes, and how to authenticate. Render
+            # always emits the empty attribute, so this does not depend on a
+            # particular tag spelling.
+            marker = 'data-feedback-token=""'
+            if marker in html:
+                html = html.replace(marker, f'data-feedback-token="{self.token}"', 1)
+            elif "<body" in html:
+                html = html.replace("<body", f'<body data-feedback-token="{self.token}"', 1)
             self._send(200, html.encode(), "text/html; charset=utf-8")
+            return
+        if path == "/api/feedback":
+            if not secrets.compare_digest(
+                (self.headers.get("X-FreshFeed-Token") or "").encode("utf-8", "replace"),
+                self.token.encode(),
+            ):
+                self._json(403, {"error": "bad token"})
+                return
+            conn = self._conn()
+            try:
+                rows = conn.execute("SELECT video_id, verdict FROM feedback").fetchall()
+            finally:
+                conn.close()
+            self._json(200, {"verdicts": {r["video_id"]: r["verdict"] for r in rows}})
             return
         if path == "/api/knobs":
             # Reload on read: `freshfeed knobs --reset` runs in another process,

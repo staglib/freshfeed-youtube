@@ -152,7 +152,11 @@ img { width: 168px; height: 94px; object-fit: cover; border-radius: 6px;
 .links button:hover, .links a:hover { text-decoration: underline; }
 .vote { font-size: 13px; padding: 0 2px; opacity: .55; }
 .vote:hover { opacity: 1; }
-.vote[data-sent] { opacity: 1; }
+.vote[data-sent] { opacity: 1; font-weight: 700; }
+.vote-status { margin-left: 8px; font-size: 12px; }
+.vote-status[data-kind="ok"] { color: #6ee7a0; }
+.vote-status[data-kind="bad"] { color: #ff8a8a; }
+.vote-status[data-kind="pending"] { color: #9aa4ae; }
 footer { margin-top: 36px; color: #6f7780; font-size: 12px; }
 
 /* Grid view: one card per item, chosen by the script. */
@@ -325,10 +329,32 @@ JS = """
 })();
 
 // Votes are only live when the page came from the local server: the server
-// injects data-feedback-token on <body>. A file:// copy cannot record anything,
-// so say that instead of leaving a dead button.
+// injects data-feedback-token on <body>. A file:// copy cannot record anything.
+// Every click must say in words whether it was saved — a changed glyph is not
+// feedback.
 (function () {
   var token = document.body.dataset.feedbackToken;
+  var items = Array.prototype.slice.call(document.querySelectorAll("#feed li"));
+  function statusOf(btn) {
+    var row = btn.closest("li");
+    return row ? row.querySelector("[data-vote-status]") : null;
+  }
+  function say(btn, text, kind) {
+    var el = statusOf(btn);
+    if (!el) { return; }
+    el.textContent = text;
+    el.hidden = false;
+    el.setAttribute("data-kind", kind);
+  }
+  function mark(btn, verdict) {
+    var row = btn.closest("li");
+    if (!row) { return; }
+    Array.prototype.forEach.call(row.querySelectorAll("[data-vote]"), function (b) {
+      b.removeAttribute("data-sent");
+    });
+    btn.setAttribute("data-sent", "");
+    row.setAttribute("data-verdict", verdict);
+  }
   if (!token) {
     var note = document.getElementById("vote-hint");
     if (note) { note.hidden = false; }
@@ -338,21 +364,52 @@ JS = """
     });
     return;
   }
+  var live = document.getElementById("vote-live");
+  if (live) { live.hidden = false; }
+
+  // Show what is already recorded, so the page never looks like it forgot.
+  fetch("/api/feedback", { headers: { "X-FreshFeed-Token": token } })
+    .then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); })
+    .then(function (data) {
+      items.forEach(function (row) {
+        var btn = row.querySelector('[data-vote="' + data.verdicts[row.dataset.video] + '"]');
+        if (!btn) { return; }
+        mark(btn, btn.dataset.vote);
+        say(btn, btn.dataset.vote === "up"
+          ? "Saved: more from this channel"
+          : "Saved: less like this", "ok");
+      });
+    })
+    .catch(function () {
+      var banner = document.getElementById("vote-error");
+      if (banner) { banner.hidden = false; }
+    });
+
   document.addEventListener("click", function (ev) {
     var btn = ev.target.closest ? ev.target.closest("[data-vote]") : null;
     if (!btn) { return; }
     ev.preventDefault();
-    var body = JSON.stringify({ video_id: btn.dataset.video, verdict: btn.dataset.vote });
+    var verdict = btn.dataset.vote;
+    var body = JSON.stringify({ video_id: btn.dataset.video, verdict: verdict });
+    say(btn, "Saving\u2026", "pending");
     fetch("/api/feedback", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-FreshFeed-Token": token },
       body: body
     }).then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); })
       .then(function () {
-        btn.textContent = btn.dataset.vote === "up" ? "\u2714" : "\u2716";
-        btn.setAttribute("data-sent", "");
+        mark(btn, verdict);
+        say(btn, verdict === "up"
+          ? "Saved: more from this channel"
+          : "Saved: less like this", "ok");
+        var banner = document.getElementById("vote-error");
+        if (banner) { banner.hidden = true; }
       })
-      .catch(function () { btn.textContent = "!"; });
+      .catch(function () {
+        say(btn, "NOT saved \u2014 the vote server is not answering. Close this tab and open FreshFeed from the shortcut.", "bad");
+        var banner = document.getElementById("vote-error");
+        if (banner) { banner.hidden = false; }
+      });
   });
 })();
 """
@@ -415,14 +472,14 @@ def render_html(
         if views:
             sub += f" &middot; {views}"
         rows.append(
-            f"""<li data-title="{html.escape(p.title, quote=True)}" data-channel="{html.escape(p.channel_name or p.channel_id, quote=True)}" data-views="{p.views or 0}" data-published="{html.escape(p.published_at or "", quote=True)}" data-url="https://youtu.be/{vid}">
+            f"""<li data-video="{vid}" data-title="{html.escape(p.title, quote=True)}" data-channel="{html.escape(p.channel_name or p.channel_id, quote=True)}" data-views="{p.views or 0}" data-published="{html.escape(p.published_at or "", quote=True)}" data-url="https://youtu.be/{vid}">
   <div class="thumb"><a href="{play}" target="_blank" rel="noopener noreferrer"><img src="{thumb}" alt="" loading="lazy"></a>{dur_badge}</div>
   <div class="body">
     <p class="title" dir="auto"><a href="{play}" target="_blank" rel="noopener noreferrer">{title}</a></p>
     <div class="sub">{sub}</div>
     <div class="tags">{"".join(chips)}</div>
     <div class="hist">{_hist(p, now)}</div>
-    <div class="links"><a href="{play}" target="_blank" rel="noopener noreferrer">watch</a><button class="copy js-only" type="button" data-url="https://youtu.be/{vid}">copy link</button><button class="vote js-only" type="button" data-vote="up" data-video="{vid}" title="more from this channel">&#128077;</button><button class="vote js-only" type="button" data-vote="down" data-video="{vid}" title="not this one; the channel is muted only after several">&#128078;</button></div>
+    <div class="links"><a href="{play}" target="_blank" rel="noopener noreferrer">watch</a><button class="copy js-only" type="button" data-url="https://youtu.be/{vid}">copy link</button><button class="vote js-only" type="button" data-vote="up" data-video="{vid}" title="more from this channel">&#128077;</button><button class="vote js-only" type="button" data-vote="down" data-video="{vid}" title="not this one; the channel is muted only after several">&#128078;</button><span class="vote-status" data-vote-status hidden></span></div>
   </div>
 </li>"""
         )
@@ -449,7 +506,7 @@ def render_html(
 <meta name="color-scheme" content="dark">
 <title>FreshFeed — {now:%Y-%m-%d}</title>
 <style>{CSS}</style></head>
-<body data-view="list"><main>
+<body data-view="list" data-feedback-token=""><main>
 <header>
 <h1>FreshFeed</h1>
 <div class="meta">{now:%A %d %B %Y, %H:%M} &middot; {len(selection.items)} items
@@ -459,6 +516,8 @@ def render_html(
 </header>
 {warns}
 <div class="warn" id="vote-hint" hidden>Votes are off: this page was opened as a file. Run <code>freshfeed serve</code> — the FreshFeed shortcut now does that — and click a title there.</div>
+<div class="warn" id="vote-error" hidden>Votes are not reaching the local server. Close this tab and open FreshFeed from the shortcut; each click says "Saved:" when it worked.</div>
+<div class="meta" id="vote-live" hidden>votes live &mdash; every click confirms below the item</div>
 <div class="controls js-only">
   <input id="q" type="search" placeholder="filter title or channel" aria-label="Filter items">
   <select id="sort" aria-label="Sort items">
