@@ -7,7 +7,7 @@ import sqlite3
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
-from . import lang
+from . import db, lang
 from .config import Config
 
 
@@ -72,7 +72,9 @@ def candidates(
     ).fetchall()
     languages = cfg.filters.languages
     if languages:
-        rows = [r for r in rows if lang.allowed(r["title"], languages)]
+        rows = [
+            r for r in rows if allowed_row(conn, r["video_id"], r["title"], languages)
+        ]
     return rows
 
 
@@ -157,6 +159,23 @@ def select(
     return result
 
 
+def allowed_row(conn: sqlite3.Connection, video_id: str, title: str, languages) -> bool:
+    """Language gate for one video.
+
+    A cached yt-dlp answer wins; the title heuristic is the fallback when the
+    video has not been resolved or YouTube reported no language (``NA``).
+    """
+    if not languages:
+        return True
+    checked, code = db.video_lang(conn, video_id)
+    if checked:
+        if code:
+            return code in languages
+        # YouTube reported no language: judge the title strictly.
+        return lang.allowed(title, languages, strict=True)
+    return lang.allowed(title, languages)
+
+
 def mark_served(conn: sqlite3.Connection, picks: list[Pick], day: str) -> None:
     conn.executemany(
         "UPDATE videos SET served_on = ?, served_pool = ? WHERE video_id = ?",
@@ -192,7 +211,9 @@ def picks_for_day(conn: sqlite3.Connection, day: str, languages=None) -> list[Pi
         (day,),
     ).fetchall()
     if languages:
-        rows = [r for r in rows if lang.allowed(r["title"], languages)]
+        rows = [
+            r for r in rows if allowed_row(conn, r["video_id"], r["title"], languages)
+        ]
     return [
         Pick(
             video_id=r["video_id"],

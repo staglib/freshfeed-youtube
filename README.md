@@ -79,12 +79,20 @@ the file stores some durations as text (`"0:00"`), which crashed the whole run, 
 feature was pointless once FreeTube was uninstalled.
 
 Served videos are filtered by language with `[filters] languages` (an allow-list;
-here `["en", "ar"]`). Titles are the only signal before a video is served, so the
-filter is heuristic (`freshfeed/lang.py`): Arabic and any other non-Latin script are
-detected by script, and Latin-script text by function words. It is biased toward
-keeping English — an ambiguous short title defaults to English and a foreign winner
-needs ≥2 function words — so a genuine English video is never dropped, at the cost of
-the occasional short foreign title slipping through.
+here `["en", "ar"]`). Titles are the only text available before a video is served, so
+the first pass is heuristic (`freshfeed/lang.py`): Arabic and any other non-Latin script
+are detected by script, and Latin-script text by function words. That first pass is
+biased toward keeping English — an ambiguous short title defaults to English and a
+foreign winner needs ≥2 function words.
+
+Titles cannot describe the *spoken* language (Hindi and Polish channels routinely post
+English titles), so each day's picks are then verified for real: `yt-dlp --print
+"%(language)s"` reads YouTube's `defaultAudioLanguage` (`en-US`, `hi`, `pl`, ...), the
+answer is cached in the `video_lang` table, and anything outside the allow-list is
+dismissed and replaced. Items YouTube reports as `NA` (no language) fall back to the
+title heuristic, judged strictly: letters English does not use (`ą ć ę ł ń ś ź ż`,
+Turkish/Czech/Hungarian marks) reject the title. Cost is about 4 s per newly served
+video (≈50 per day, cached); `verify_with_ytdlp = false` turns it off.
 
 ## Usage
 

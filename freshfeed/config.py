@@ -60,6 +60,10 @@ class FiltersConfig:
     """Language allow-list for served items. Empty = no filtering."""
 
     languages: list[str] = field(default_factory=list)
+    # Ask yt-dlp for the real audio language. Titles cannot tell: Hindi and
+    # Polish channels frequently publish English titles.
+    verify_with_ytdlp: bool = True
+    ytdlp_timeout: int = 30
 
 
 @dataclass
@@ -118,9 +122,12 @@ lookback_days = 90
 
 [filters]
 # Language allow-list for served videos. Empty = no filter.
-# Codes: "en" (English), "ar" (Arabic). Latin-script titles are guessed by
-# function words; ambiguous short titles default to English.
+# Codes: "en" (English), "ar" (Arabic).
+# Titles are only a first guess; each day's picks are then checked against
+# YouTube's real audio language with yt-dlp (cached in the `video_lang` table).
 languages = []
+verify_with_ytdlp = true
+ytdlp_timeout = 30
 
 [collect]
 max_channels_per_run = 150
@@ -297,6 +304,8 @@ def load(path: str | None = None) -> Config:
         ),
         filters=FiltersConfig(
             languages=[str(x).lower() for x in filters_raw.get("languages", [])],
+            verify_with_ytdlp=bool(filters_raw.get("verify_with_ytdlp", True)),
+            ytdlp_timeout=int(filters_raw.get("ytdlp_timeout", 30)),
         ),
     )
     return cfg

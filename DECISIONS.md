@@ -406,3 +406,46 @@ change — only the player invocation.
 - The shortcut is now "FreshFeed (Haruna)" (`freshfeed-play.desktop`); its `Exec` is
   unchanged. Tests: `tests/test_play.py` (5). `bin/ff-player` stays but is now dead
   (legacy FreeTube shim).
+
+## 2026-11-30 — Language filter: verify the real audio language, not the title
+
+Owner reported Hindi and Polish videos still served. Root cause: titles do not
+describe the spoken language — T-Series and Hindi gaming channels publish English
+titles, Polish titles often lack diacritics, and Brazilian channels post English
+titles. The title heuristic can never fix this.
+
+What works: `yt-dlp --skip-download --print "%(language)s"` returns YouTube's
+`defaultAudioLanguage` (`hi`, `pl`, `en-US`, `pt-BR`, or `NA`). Measured on today's
+items: 12 checked in 47 s, which caught `hi`, `hi`, `pl`, `pt-BR` and 8 `en`.
+
+Implementation:
+
+- `db.video_lang` table (`video_id`, `code`, `checked_at`) caches answers; `code = ''`
+  means "checked, YouTube said NA". A failed lookup is **not** cached, so it retries.
+- `select.allowed_row` (used by `select.candidates`, `bands.candidates`,
+  `picks_for_day`) prefers the cached real language and falls back to the title
+  heuristic only when there is no answer.
+- `cmd_run` verifies the day's served items (`cli._verify_served`), sets rejects to
+  `dismissed = 1` with `served_on = NULL`, deletes their `origin='served'` row and
+  re-selects for the gap (max 3 rounds). It also verifies before selecting, so a
+  re-run repairs an already-rendered day.
+- Config: `[filters] verify_with_ytdlp = true` (default), `ytdlp_timeout = 30`.
+  Off = title heuristic only. Cost ≈ 4 s per newly served video, cached afterwards.
+- Tests: `tests/test_langcheck.py` (8). 164 tests green.
+
+### Follow-ups the same day
+
+- **Top-up rounds must not rewrite the day's quota.** The first implementation re-wrote
+  `quota:{day}` on every top-up select, so V6a compared 50 served items against a
+  6-item plan and failed. The quota and thresholds are now written once per day;
+  warnings are merged. Today's rule was repaired to `effective_split(50)` = 30/20/0.
+- **`NA` titles are judged strictly.** YouTube reports no language for some videos
+  (streams); a Polish title such as "Ostatni dzień listopada" has no stopwords from the
+  sets, so `allowed(..., strict=True)` also rejects letters English does not use
+  (`ą ć ę ł ń ś ź ż`, Turkish/Czech/Hungarian marks). Verified by unit test.
+- **Tartube was evaluated and removed.** It is a download manager: `--help` exposes no
+  URL/import option (`GApplicationFlags.FLAGS_NONE`, argv ignored), "Play video" only
+  plays already-downloaded files, and its thumbnail widget needs a thumbnail file on
+  disk. It cannot replace Haruna for the feed. Removing the package also removed the
+  distro `yt-dlp`/`deno`; the user's `~/.local/bin/yt-dlp` still resolves YouTube
+  (falls back to `/usr/bin/node` for JS challenges) and was re-tested.

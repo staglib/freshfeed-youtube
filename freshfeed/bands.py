@@ -14,10 +14,9 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
-from . import lang
 from .config import BandsConfig, Config
 from .corpus import Thresholds, thresholds
-from .select import Pick, mark_served as _mark_served
+from .select import Pick, allowed_row as _allowed_row, mark_served as _mark_served
 
 BANDS = ("depth", "adjacent", "novel")
 # Provenance that makes a low-affinity row novel-eligible (§5.2 P3).
@@ -182,7 +181,7 @@ def candidates(
     out = []
     languages = cfg.filters.languages
     for r in rows:
-        if languages and not lang.allowed(r["title"], languages):
+        if languages and not _allowed_row(conn, r["video_id"], r["title"], languages):
             continue
         out.append(
             Candidate(

@@ -23,6 +23,7 @@ from . import (
     discover,
     expand,
     freetube,
+    lang,
     queries,
     render,
     report,
@@ -305,6 +306,65 @@ def cmd_discover(args: argparse.Namespace) -> int:
     return 0
 
 
+def _merge_warnings(conn: sqlite3.Connection, day: str, warnings: list[str]) -> None:
+    """Append this run's warnings to the day's, without duplicating them."""
+    key = f"warn:{day}"
+    try:
+        stored = json.loads(db.get_rule(conn, key, "[]") or "[]")
+    except ValueError:
+        stored = []
+    if not isinstance(stored, list):
+        stored = []
+    merged = stored + [w for w in warnings if w not in stored]
+    db.set_rule(conn, key, json.dumps(merged))
+
+
+def _verify_served(conn: sqlite3.Connection, cfg: config.Config, day: str) -> int:
+    """Resolve served items' real audio language with yt-dlp; drop disallowed.
+
+    Titles cannot tell: Hindi and Polish channels publish English titles.
+    Answers are cached in ``video_lang`` so a video is only fetched once; a
+    failed lookup is *not* cached, so it is retried on the next run. Returns how
+    many items were removed from the day.
+    """
+    languages = cfg.filters.languages
+    if not languages:
+        return 0
+    if not lang.ytdlp_path():
+        print(
+            "warning:    yt-dlp not found; language filter uses titles only",
+            file=sys.stderr,
+        )
+        return 0
+    rows = conn.execute(
+        "SELECT video_id, title FROM videos WHERE served_on = ?", (day,)
+    ).fetchall()
+    checked = dropped = 0
+    for row in rows:
+        known, code = db.video_lang(conn, row["video_id"])
+        if not known:
+            raw = lang.detect_remote(row["video_id"], timeout=cfg.filters.ytdlp_timeout)
+            if raw is None:
+                continue  # transient failure: retry next run, never cache it
+            code = lang.normalize(raw)
+            db.set_video_lang(conn, row["video_id"], code)
+            checked += 1
+        if not select.allowed_row(conn, row["video_id"], row["title"], languages):
+            conn.execute(
+                "UPDATE videos SET served_on = NULL, dismissed = 1 WHERE video_id = ?",
+                (row["video_id"],),
+            )
+            conn.execute(
+                "DELETE FROM watched WHERE video_id = ? AND origin = 'served'",
+                (row["video_id"],),
+            )
+            dropped += 1
+    if checked or dropped:
+        print(f"language   checked {checked}, dropped {dropped}")
+    conn.commit()
+    return dropped
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     cfg = config.load(args.config)
     conn = _connect(cfg)
@@ -452,20 +512,33 @@ def cmd_run(args: argparse.Namespace) -> int:
 
     conn.commit()
 
-    already = conn.execute(
-        "SELECT COUNT(*) FROM videos WHERE served_on = ?", (today,)
-    ).fetchone()[0]
-    gap = max(0, cfg.target_items + args.more - already)
-
     sel = None
-    if gap > 0:
+    want_verify = bool(cfg.filters.languages) and cfg.filters.verify_with_ytdlp
+    # Verify what the day already holds first (a re-run repairs yesterday's
+    # mistakes before topping up).
+    if want_verify:
+        _verify_served(conn, cfg, today)
+    # A rejected pick leaves a hole; verify after each round and top up.
+    for _ in range(3 if want_verify else 1):
+        already = conn.execute(
+            "SELECT COUNT(*) FROM videos WHERE served_on = ?", (today,)
+        ).fetchone()[0]
+        gap = max(0, cfg.target_items + args.more - already)
+        if gap <= 0:
+            break
         if cfg.bands.enabled:
             sel = bands.select(conn, cfg, corp, now, day=today, target=gap)
             if sel and sel.items:
                 bands.mark_served(conn, sel, today)
-                db.set_rule(conn, f"warn:{today}", json.dumps(sel.warnings))
-                db.set_rule(conn, f"quota:{today}", json.dumps(sel.quota))
-                if sel.thresholds is not None:
+                _merge_warnings(conn, today, sel.warnings)
+                # The day's plan is written once: a top-up round must not
+                # overwrite the 50-item allocation with its own 6-item one.
+                if db.get_rule(conn, f"quota:{today}") is None:
+                    db.set_rule(conn, f"quota:{today}", json.dumps(sel.quota))
+                if (
+                    sel.thresholds is not None
+                    and db.get_rule(conn, f"thresholds:{today}") is None
+                ):
                     db.set_rule(
                         conn,
                         f"thresholds:{today}",
@@ -482,8 +555,16 @@ def cmd_run(args: argparse.Namespace) -> int:
             sel = select.select(conn, cfg, now, target=gap, day=today)
             if sel:
                 select.mark_served(conn, sel.items, today)
-                db.set_rule(conn, f"warn:{today}", json.dumps(sel.warnings))
+                _merge_warnings(conn, today, sel.warnings)
                 conn.commit()
+        if not want_verify:
+            break
+        if not _verify_served(conn, cfg, today):
+            break
+
+    already = conn.execute(
+        "SELECT COUNT(*) FROM videos WHERE served_on = ?", (today,)
+    ).fetchone()[0]
 
     # Render the whole day, not just this run, so a second run tops up rather
     # than replacing the page.

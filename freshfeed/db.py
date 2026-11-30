@@ -99,6 +99,14 @@ CREATE TABLE IF NOT EXISTS watch_sessions (
 
 CREATE INDEX IF NOT EXISTS idx_sessions_video ON watch_sessions(video_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_start ON watch_sessions(started_at);
+
+-- Real audio language, resolved by yt-dlp (titles are not reliable: Hindi and
+-- Polish channels often post English titles). code '' means "checked, unknown".
+CREATE TABLE IF NOT EXISTS video_lang (
+  video_id   TEXT PRIMARY KEY,
+  code       TEXT,
+  checked_at TEXT NOT NULL
+);
 """
 
 
@@ -417,3 +425,28 @@ def sessions_since(conn: sqlite3.Connection, since: str) -> list[sqlite3.Row]:
         "SELECT * FROM watch_sessions WHERE started_at >= ? ORDER BY started_at",
         (since,),
     ).fetchall()
+
+
+def video_lang(conn: sqlite3.Connection, video_id: str) -> tuple[bool, str]:
+    """Return ``(checked, code)`` for a video's audio language.
+
+    ``code`` is a normalized ISO 639-1 code (``'en'``, ``'hi'``, ...) or an empty
+    string when yt-dlp answered but the language is unknown (``NA``). ``checked``
+    is False when the video has never been resolved, so a transient failure is
+    retried instead of being cached as unknown.
+    """
+    row = conn.execute(
+        "SELECT code FROM video_lang WHERE video_id = ?", (video_id,)
+    ).fetchone()
+    if row is None:
+        return False, ""
+    return True, (row["code"] or "")
+
+
+def set_video_lang(conn: sqlite3.Connection, video_id: str, code: str) -> None:
+    conn.execute(
+        """INSERT INTO video_lang (video_id, code, checked_at) VALUES (?, ?, ?)
+           ON CONFLICT(video_id) DO UPDATE SET
+             code = excluded.code, checked_at = excluded.checked_at""",
+        (video_id, code or "", utcnow()),
+    )

@@ -14,9 +14,19 @@ heuristic, not a language model:
 Known limit: a short Latin-script title in a language with no common function
 words (a brand name, another Latin-script language) is indistinguishable and is
 kept. This is a filter, not a detector; it is biased toward keeping English.
+
+Because titles cannot describe the *spoken* language, served picks are also
+resolved with yt-dlp (:func:`detect_remote`), which reads YouTube's
+``defaultAudioLanguage`` (``hi``, ``pl``, ``en-US``, ...). The title heuristic is
+the fallback for ``NA``/failed lookups.
 """
 
 from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+from pathlib import Path
 
 # Arabic script blocks (base + supplement + extended + presentation forms).
 _ARABIC_RANGES = (
@@ -97,6 +107,11 @@ _IT = frozenset(
 
 _STOPWORDS = {"en": _EN, "es": _ES, "fr": _FR, "de": _DE, "pt": _PT, "it": _IT}
 
+# Letters English does not use. Only consulted in strict mode (YouTube answered
+# "NA"), where the title is the sole evidence — a Polish title such as
+# "Ostatni dzień listopada" has no function words from the sets above.
+_FOREIGN_LATIN = frozenset("ąćęłńśźżğışřěřůőűșțơưđ")
+
 
 def _tokens(text: str) -> list[str]:
     out: list[str] = []
@@ -140,12 +155,77 @@ def classify(title: str) -> str:
     return "other"
 
 
-def allowed(title: str, languages) -> bool:
+def allowed(title: str, languages, strict: bool = False) -> bool:
     """True if ``title`` passes the language allow-list.
+
+    ``strict`` is used when YouTube reported no audio language (``NA``) and the
+    title is the only evidence: it also rejects letters that English does not
+    use (``ą ć ę ł ń ś ź ż``, Turkish/Czech/Hungarian marks), which catches
+    Polish and similar titles that the function-word vote misses.
 
     An empty/absent list disables filtering (everything passes).
     """
     langs = [str(x).strip().lower() for x in (languages or []) if str(x).strip()]
     if not langs:
         return True
-    return classify(title) in langs
+    text = title or ""
+    if strict and any(ch in _FOREIGN_LATIN for ch in text.lower()):
+        return False
+    return classify(text) in langs
+
+
+def normalize(code: str | None) -> str:
+    """``'en-US'`` -> ``'en'``, ``'pt-BR'`` -> ``'pt'``, ``'NA'`` -> ``''``."""
+    if not code:
+        return ""
+    value = code.strip()
+    if not value or value.upper() == "NA":
+        return ""
+    return value.split("-")[0].lower()
+
+
+def ytdlp_path() -> str | None:
+    """Locate yt-dlp. The systemd unit's PATH has no ``~/.local/bin``."""
+    candidates = [
+        Path.home() / ".local" / "bin" / "yt-dlp",
+        shutil.which("yt-dlp"),
+        Path("/usr/bin/yt-dlp"),
+    ]
+    for path in candidates:
+        if path and Path(path).is_file() and os.access(path, os.X_OK):
+            return str(path)
+    return None
+
+
+def detect_remote(video_id: str, timeout: int = 30) -> str | None:
+    """Real audio language reported by YouTube, or ``None`` if unavailable.
+
+    Returns the raw value (``'en-US'``, ``'hi'``, ``'NA'``) so the caller can
+    tell "unknown" from "lookup failed". A failed lookup is not cached.
+    """
+    exe = ytdlp_path()
+    if not exe:
+        return None
+    url = f"https://www.youtube.com/watch?v={video_id}"
+    try:
+        proc = subprocess.run(
+            [
+                exe,
+                "--skip-download",
+                "--no-warnings",
+                "--print",
+                "%(language)s",
+                url,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
+    if not lines:
+        return None
+    return lines[0]
