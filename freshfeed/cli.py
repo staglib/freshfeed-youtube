@@ -39,6 +39,26 @@ def _connect(cfg: config.Config) -> sqlite3.Connection:
     return conn
 
 
+def _daily_budget(cfg: config.Config, conn: sqlite3.Connection) -> discover.DailyBudget:
+    """The per-day anti-throttling budget, backed by the database ``rules`` table."""
+    day = db.local_day()
+    return discover.DailyBudget(
+        get=lambda: db.requests_today(conn, day),
+        bump=lambda: db.bump_request(conn, day),
+        cap=cfg.daily_budget,
+    )
+
+
+def _limiter(cfg: config.Config, conn: sqlite3.Connection) -> discover.YoutubeLimiter:
+    """A throttled limiter wired to the shared per-day budget."""
+    return discover.YoutubeLimiter(
+        request_delay=cfg.discover.request_delay,
+        request_jitter=cfg.discover.request_jitter,
+        request_budget=cfg.discover.request_budget,
+        daily=_daily_budget(cfg, conn),
+    )
+
+
 def cmd_seed(args: argparse.Namespace) -> int:
     cfg = config.load(args.config)
     conn = _connect(cfg)
@@ -293,7 +313,8 @@ def cmd_discover(args: argparse.Namespace) -> int:
     corp = None
     if cfg.discover.generated:
         corp = corpus.load_corpus(conn, cfg.path(cfg.db_path))
-    found, kept, errors = _ingest_discovery(conn, cfg, corp)
+    limiter = _limiter(cfg, conn)
+    found, kept, errors = _ingest_discovery(conn, cfg, corp, limiter=limiter)
     conn.commit()
     if cfg.discover.generated:
         n = len(_discovery_specs(cfg, conn, corp))
@@ -340,11 +361,14 @@ def cmd_run(args: argparse.Namespace) -> int:
     fetched = kept = errors = gone = 0
     failures: list[str] = []
     rate_limited = False
+    daily_cut = False
     discovered = 0
+    daily = _daily_budget(cfg, conn)
     limiter = discover.YoutubeLimiter(
         request_delay=cfg.discover.request_delay,
         request_jitter=cfg.discover.request_jitter,
         request_budget=cfg.discover.request_budget,
+        daily=daily,
     )
     if not args.no_fetch:
         cache_kept = _ingest_freetube_cache(conn, cfg)
@@ -388,6 +412,12 @@ def cmd_run(args: argparse.Namespace) -> int:
         # Sequential and paced on purpose. A burst of parallel requests is what
         # gets the IP throttled, and the throttle then breaks playback in FreeTube.
         for index, cid in enumerate(targets, 1):
+            if not daily.spend():
+                failures.append(
+                    f"daily budget {daily.used()}/{daily.cap} reached; stopping"
+                )
+                daily_cut = True
+                break
             try:
                 feed = _poll_one(cid, cfg)
             except rss.ChannelGone:
@@ -427,7 +457,13 @@ def cmd_run(args: argparse.Namespace) -> int:
                 conn.commit()
             time.sleep(cfg.request_delay + random.uniform(0, cfg.request_delay / 2))
 
-        if rate_limited:
+        if daily_cut:
+            db.log_run(conn, "rss", fetched, kept, failures[-1])
+            print(
+                f"info: {failures[-1]}; fetching resumes tomorrow.",
+                file=sys.stderr,
+            )
+        elif rate_limited:
             db.log_run(conn, "rss", fetched, kept, "rate limited: stopped early")
             print(
                 "warning: YouTube started throttling this IP; stopped polling. "
@@ -1055,11 +1091,7 @@ def cmd_affinity(args: argparse.Namespace) -> int:
 def cmd_expand(args: argparse.Namespace) -> int:
     cfg = config.load(args.config)
     conn = _connect(cfg)
-    limiter = discover.YoutubeLimiter(
-        request_delay=cfg.discover.request_delay,
-        request_jitter=cfg.discover.request_jitter,
-        request_budget=cfg.discover.request_budget,
-    )
+    limiter = _limiter(cfg, conn)
     result = expand.expand(conn, cfg, dry_run=args.dry_run, limiter=limiter)
     if args.dry_run:
         print(f"seeds     {result.seeds}")

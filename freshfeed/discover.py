@@ -204,6 +204,47 @@ class BudgetExhausted(RuntimeError):
         super().__init__(f"{source}: request budget reached")
 
 
+class DailyBudgetExhausted(RuntimeError):
+    """The shared per-day request cap is spent; stop fetching for today."""
+
+    def __init__(self, used: int, cap: int):
+        self.used = used
+        self.cap = cap
+        super().__init__(f"daily request budget reached ({used}/{cap})")
+
+
+class DailyBudget:
+    """Persistent per-day cap shared across every YouTube request path.
+
+    ``get`` and ``bump`` are bound by the caller to durable storage (the
+    database ``rules`` table); ``spend`` returns False once the day's cap is
+    reached, otherwise it records a request and returns True.  This is the
+    anti-throttling guard: a burst of requests from one IP is what gets that IP
+    flagged, and the throttle then breaks playback in FreeTube, so repeated runs
+    on the same day must not keep hammering YouTube.
+    """
+
+    def __init__(self, get, bump, cap: int):
+        self._get = get
+        self._bump = bump
+        self.cap = cap
+
+    def used(self) -> int:
+        try:
+            return int(self._get() or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    def left(self) -> int:
+        return max(0, self.cap - self.used())
+
+    def spend(self) -> bool:
+        if self.used() >= self.cap:
+            return False
+        self._bump()
+        return True
+
+
 class _BlockedResponse(Exception):
     """A single request came back blocked (403/429 or a block page)."""
 
@@ -228,12 +269,14 @@ class YoutubeLimiter:
         request_delay: float = 1.2,
         request_jitter: float = 1.8,
         request_budget: int = 40,
+        daily: "DailyBudget | None" = None,
     ):
         self.request_delay = request_delay
         self.request_jitter = request_jitter
         self.budget = request_budget
         self.used = 0
         self.blocked = False
+        self.daily = daily
 
     def delay(self) -> None:
         """Sleep the jittered pre-request delay."""
@@ -248,6 +291,8 @@ class YoutubeLimiter:
         """
         if self.blocked:
             raise Blocked(source)
+        if self.daily is not None and not self.daily.spend():
+            raise DailyBudgetExhausted(self.daily.used(), self.daily.cap)
         if self.used >= self.budget:
             raise BudgetExhausted(source)
         self.delay()
@@ -310,7 +355,7 @@ def discover(
                 query, date_range, params=params, gl=gl, hl=hl, limiter=limiter
             )
             out.extend(parse_search(payload, bucket, bucket_kind=bucket_kind))
-        except (Blocked, BudgetExhausted) as exc:
+        except (Blocked, BudgetExhausted, DailyBudgetExhausted) as exc:
             errors.append(str(exc))
             break
         except Exception as exc:  # noqa: BLE001 - a failed query is an empty bucket

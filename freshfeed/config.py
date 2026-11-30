@@ -75,8 +75,9 @@ class Config:
     lookback_days: int = 90
     max_channels_per_run: int = 150
     max_watched_channels: int = 150
-    request_delay: float = 0.4
+    request_delay: float = 1.2
     fetch_timeout: int = 15
+    daily_budget: int = 250
     api_enabled: bool = False
     api_key_file: str = "~/.config/freshfeed/api_key"
     freetube_push: bool = False
@@ -110,8 +111,13 @@ lookback_days = 90
 [collect]
 max_channels_per_run = 150
 max_watched_channels = 150
-request_delay = 0.4
+request_delay = 1.2
 fetch_timeout = 15
+# Hard cap on YouTube requests per local day, across discovery + RSS + expand.
+# A burst of requests from one IP is what gets that IP throttled, and the
+# throttle then breaks playback in FreeTube. Repeated runs on the same day stop
+# fetching once this is spent.
+daily_budget = 250
 
 [api]
 enabled = false
@@ -220,8 +226,9 @@ def load(path: str | None = None) -> Config:
         lookback_days=int(general.get("lookback_days", 90)),
         max_channels_per_run=int(collect.get("max_channels_per_run", 150)),
         max_watched_channels=int(collect.get("max_watched_channels", 150)),
-        request_delay=float(collect.get("request_delay", 0.4)),
+        request_delay=float(collect.get("request_delay", 1.2)),
         fetch_timeout=int(collect.get("fetch_timeout", 15)),
+        daily_budget=int(collect.get("daily_budget", 250)),
         api_enabled=bool(api.get("enabled", False)),
         api_key_file=str(api.get("key_file", "~/.config/freshfeed/api_key")),
         freetube_push=bool(freetube.get("push", False)),

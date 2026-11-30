@@ -74,28 +74,36 @@ allocated, which is the point of the whole project.
 - **Per-bucket minimums** (at least one item from every query family per day).
 - **Phone/TV delivery.**
 
-## FreeTube playback: what actually happened (2026-11-29)
+## FreeTube playback: root cause and fix (2026-11-29)
 
-**FreeTube is not broken and does not need patching.** Stock v0.26.0 plays
-normally; verified by watching `6QjjgA-kzFc` for 776 s and again after the fix
-below (currentTime 3.8 -> 21.7 s, duration 504, readyState 4).
+**FreeTube is not broken.** The "Reloading player according to SABR request"
+loop is YouTube throttling the machine's egress IP. Confirmed live: from the
+VPN datacenter IP, the `WEB` innertube client (which FreeTube's local API uses)
+returns `UNPLAYABLE` / "The page needs to be reloaded" with 0 formats, while the
+`IOS` client from the same IP returns `OK`. FreeTube then falls back to the
+Server-ABR (SABR) streaming path, whose `googlevideo.com` segments fail under
+throttling, and each failure triggers `onSabrReloadRequested` → full view reload.
+It was intermittent (a 776 s watch at 19:38, short 7–16 s watches around it),
+which is why it was once misread as "transient".
 
-The failure was transient and had two causes, both external:
+**The actual fix is network, not code:** keep YouTube traffic off the VPN
+datacenter IP. Options that work:
 
-1. YouTube throttled the machine's IP after a day of heavy fetching (the
-   "blocked your IP" error). Playback broke mid-session, including a
-   "Reloading player according to SABR request" loop.
-2. The user switched to a US VPN. A bare `youtubei/v1/player` request from that
-   address returns `UNPLAYABLE` with 0 formats (PoToken gating applies to
-   unauthenticated clients), which is what produced the wrong diagnosis. The
-   app's own session carries visitorData/cookies from startup and is fine.
+1. Disconnect Proton VPN while watching (confirmed working).
+2. Proton VPN split tunneling, **app-based, excluding FreeTube's real Electron
+   binary** `/usr/lib/electron41/electron` (`electron41` is required only by
+   freetube, so this does not leak to other Electron apps). NOTE: IP-based
+   split tunneling (`ip_ranges`) is present in the Proton Linux UI but has no
+   routing implementation in daemon 0.14.2, so it does not work; and adding
+   `/usr/bin/freetube` fails because that is a wrapper script that `exec`s the
+   real binary — Proton matches by the real executable path.
+
+**Feed self-poisoning (independent of the VPN):** the daily fetch also flags the
+IP. Guarded with a per-day request budget and gentler pacing (see DECISIONS).
 
 **Mistakes made and reverted:** patching a user-level copy of `app.asar` to
-force the IOS client (it fetched 23 adaptive streams but FreeTube's parser left
-`basic_info` empty, so no player mounted), and setting `externalPlayer=true` to a
-shim that never fired. Both removed; settings reverted to stock. Lesson: verify
-the stock path before modifying the application, and never diagnose from a
-single failing moment.
+force the IOS client, and setting `externalPlayer=true` to a shim that never
+fired. Both removed; settings reverted to stock.
 
 **Still true and useful:** `freshfeed play` (mpv + yt-dlp) remains a working
 alternative, and yt-dlp at `~/.local/bin/yt-dlp` is what makes it work.

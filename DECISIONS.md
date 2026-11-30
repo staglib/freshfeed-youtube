@@ -271,3 +271,27 @@ Two proposal claims were corrected by measurement during the build: the real
 `contentVideoRenderer`), and the FreeTube route `#/watch/<id>` was confirmed live.
 
 Live activations are recorded in the session journal; the repo holds the code only.
+
+## 2026-11-29 — FreeTube SABR reload loop: root cause + anti-poisoning
+
+The "Reloading player according to SABR request" loop was traced to YouTube
+throttling the machine's egress IP (a Proton VPN datacenter IP). FreeTube's local
+API uses the `WEB` innertube client; from the throttled IP that returns
+`UNPLAYABLE`, and the SABR fallback path then fails its `googlevideo.com` segments
+and reloads. Fix is network-level: take YouTube off the VPN (disconnect, or
+app-based split-tunnel on `/usr/lib/electron41/electron`).
+
+Independently, the feed's own fetching could flag the IP, so the following were
+added (and the FreeTube-playback diagnosis was corrected in BACKLOG.md):
+
+- **Per-day request budget** (`collect.daily_budget`, default 250) shared across
+  discovery + RSS + expand, tracked in the `rules` table
+  (`yt_requests:<day>`). Repeated runs on one day stop fetching once spent.
+- `collect.request_delay` raised 0.4 s → 1.2 s so RSS polling is no more
+  aggressive than discovery.
+- Standalone `freshfeed discover` previously fetched with **no limiter** (no
+  delay, no budget); it now shares the throttled limiter + daily budget.
+- `discover.YoutubeLimiter` takes an optional `DailyBudget` guard; a new
+  `DailyBudgetExhausted` error stops the source cleanly.
+
+Verified: 144 tests green, `freshfeed verify` 10/10.

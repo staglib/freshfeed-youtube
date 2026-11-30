@@ -326,6 +326,30 @@ def get_rule(
     return row["value"] if row else default
 
 
+def requests_today(conn: sqlite3.Connection, day: str) -> int:
+    """YouTube requests already made on this local day (anti-throttling ledger)."""
+    row = conn.execute(
+        "SELECT value FROM rules WHERE key = ?", (f"yt_requests:{day}",)
+    ).fetchone()
+    try:
+        return int(row["value"]) if row else 0
+    except (TypeError, ValueError):
+        return 0
+
+
+def bump_request(conn: sqlite3.Connection, day: str) -> int:
+    """Record one request and return the new day total."""
+    key = f"yt_requests:{day}"
+    conn.execute(
+        "INSERT INTO rules (key, value) VALUES (?, '1') "
+        "ON CONFLICT(key) DO UPDATE SET "
+        "value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)",
+        (key,),
+    )
+    row = conn.execute("SELECT value FROM rules WHERE key = ?", (key,)).fetchone()
+    return int(row["value"]) if row else 1
+
+
 def log_run(
     conn: sqlite3.Connection,
     source: str,

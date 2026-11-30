@@ -6,7 +6,7 @@ No network: the throttling tests use a stubbed fetcher and a mocked clock.
 import unittest
 from unittest.mock import patch
 
-from freshfeed import config, corpus, discover, queries
+from freshfeed import config, corpus, db, discover, queries
 
 URL_AND_BOILERPLATE = {
     "how",
@@ -131,6 +131,55 @@ class TestThrottle(unittest.TestCase):
                 limiter.call("search", lambda: {"ok": True})
         self.assertEqual(cm.exception.source, "search")
         self.assertEqual(limiter.used, 3)
+
+
+class TestDailyBudget(unittest.TestCase):
+    def test_spend_until_cap(self):
+        state = {"n": 0}
+        b = discover.DailyBudget(
+            lambda: state["n"], lambda: state.__setitem__("n", state["n"] + 1), 3
+        )
+        self.assertEqual(b.used(), 0)
+        self.assertEqual(b.left(), 3)
+        self.assertTrue(b.spend())
+        self.assertTrue(b.spend())
+        self.assertTrue(b.spend())
+        self.assertEqual(b.used(), 3)
+        self.assertEqual(b.left(), 0)
+        self.assertFalse(b.spend())  # cap reached
+        self.assertEqual(state["n"], 3)  # never over-bumped
+
+    def test_limiter_respects_daily_cap(self):
+        state = {"n": 2}
+        daily = discover.DailyBudget(
+            lambda: state["n"], lambda: state.__setitem__("n", state["n"] + 1), 3
+        )
+        limiter = discover.YoutubeLimiter(0.0, 0.0, 10, daily=daily)
+        with patch("freshfeed.discover.time.sleep"):
+            limiter.call("search", lambda: {"ok": True})  # spends to 3
+            with self.assertRaises(discover.DailyBudgetExhausted):
+                limiter.call("search", lambda: {"ok": True})
+        self.assertEqual(state["n"], 3)
+
+    def test_limiter_without_daily_unaffected(self):
+        limiter = discover.YoutubeLimiter(0.0, 0.0, 10)
+        with patch("freshfeed.discover.time.sleep"):
+            self.assertEqual(limiter.call("search", lambda: {"ok": 1}), {"ok": 1})
+
+
+class TestDailyLedger(unittest.TestCase):
+    def test_requests_today_roundtrip(self):
+        import sqlite3
+
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        db.init(conn)
+        self.assertEqual(db.requests_today(conn, "2026-11-29"), 0)
+        self.assertEqual(db.bump_request(conn, "2026-11-29"), 1)
+        self.assertEqual(db.bump_request(conn, "2026-11-29"), 2)
+        self.assertEqual(db.requests_today(conn, "2026-11-29"), 2)
+        # A different local day has its own ledger.
+        self.assertEqual(db.requests_today(conn, "2026-11-30"), 0)
 
 
 if __name__ == "__main__":
