@@ -323,3 +323,25 @@ controls in `BACKLOG.md`.
 - FreeTube's player default was 720p (`defaultQuality` defaults to `"720"`); set
   `defaultQuality = "1080"` in `~/.config/FreeTube/settings.db` while the app was
   closed (backup taken).
+
+## 2026-11-30 — FreeTube retired; HTML page + browser is the playback path
+
+Owner decision: abandon FreeTube (its player keeps SABR-reloading on this IP; see the
+corrected Starlink root cause above). FreeTube `0.26.0` and `electron41` were
+uninstalled with `pacman -Rns` (~299 MB freed).
+
+What changed:
+
+- `today.html` title/links now point at `https://youtu.be/<id>` with `target="_blank"`
+  (opens the browser in a new tab) instead of `freetube://`.
+- Telemetry sidecar removed: `freshfeed-telemetry.service` (installed + repo) and
+  `bin/freshfeed-telemetry` deleted; V9 reports "skipped (telemetry disabled)" and
+  `verify` passes the rest. The `[telemetry] enabled` flag (default true) is set
+  `false` in the live config.
+- FreeTube playlist push off (`[freetube] push = false`); `freetube-freshfeed.desktop`
+  and `bin/freshfeed-open` removed.
+- `FreshFeed (MPV)` desktop shortcut (mpv + yt-dlp) remains as the optional in-app
+  player.
+
+`verify` green (V9 skipped), tests green. FreeTube user data under
+`~/.config/FreeTube/` was left on disk (harmless; the corpus uses it if present).

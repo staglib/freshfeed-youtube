@@ -806,6 +806,10 @@ def verify(
 
     # --- V9: telemetry liveness -----------------------------------------
 
+    if not cfg.telemetry.enabled:
+        out.append(("V9 telemetry liveness", True, "skipped (telemetry disabled)"))
+        return out
+
     hist_path = Path(history_db_path or "~/.config/FreeTube/history.db").expanduser()
     hist_moved = False
     if hist_path.exists():

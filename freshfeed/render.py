@@ -105,11 +105,11 @@ def render_html(
             f"""<li>
   <img src="{thumb}" alt="" loading="lazy">
   <div class="body">
-    <p class="title"><a href="freetube://{watch}">{html.escape(p.title)}</a></p>
+    <p class="title"><a href="{watch}" target="_blank" rel="noopener noreferrer">{html.escape(p.title)}</a></p>
     <div class="sub"><span class="chan">{html.escape(p.channel_name or p.channel_id)}</span>
       &middot; {_age(p.published_at, now)} ago &middot; {_views(p.views)}</div>
     <div class="tags"><span>pool {p.pool}</span><span>{html.escape(p.bucket)}</span></div>
-    <div class="links"><a href="freetube://{watch}">open in FreeTube</a>
+    <div class="links"><a href="{watch}" target="_blank" rel="noopener noreferrer">watch on YouTube</a>
       <a href="{watch}">copy link</a></div>
   </div>
 </li>"""
