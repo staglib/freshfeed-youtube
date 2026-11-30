@@ -228,3 +228,17 @@ class Migration(unittest.TestCase):
             conn.execute("SELECT COUNT(*) FROM feedback").fetchone()[0], 1
         )
         conn.close()
+
+    def test_old_table_without_ts_is_rebuilt(self):
+        from freshfeed import db as dbmod
+
+        conn = dbmod.connect(":memory:")
+        conn.execute(
+            "CREATE TABLE feedback (video_id TEXT, verdict TEXT, "
+            "PRIMARY KEY (video_id, verdict))"
+        )
+        conn.execute("INSERT INTO feedback VALUES ('v1','down')")
+        dbmod.init(conn)
+        row = conn.execute("SELECT video_id, verdict, ts FROM feedback").fetchone()
+        conn.close()
+        self.assertEqual((row["video_id"], row["verdict"]), ("v1", "down"))

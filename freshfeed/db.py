@@ -636,13 +636,15 @@ def _rebuild_feedback(conn: sqlite3.Connection) -> None:
     channel_expr = "channel_id" if "channel_id" in cols else "NULL"
     order = "ts" if "ts" in cols else "rowid"
     ts_expr = "ts" if "ts" in cols else "''"
-    rows = conn.execute(
-        f"SELECT video_id, {channel_expr}, verdict, {ts_expr} FROM feedback "
-        f"ORDER BY {order}, rowid"
-    ).fetchall()
-
+    # Read INSIDE the write lock. Reading first leaves a window where the server
+    # (running against the same file) can insert a vote between the read and the
+    # rename, and the rename/drop then silently discards it.
     conn.execute("BEGIN IMMEDIATE")
     try:
+        rows = conn.execute(
+            f"SELECT video_id, {channel_expr}, verdict, {ts_expr} FROM feedback "
+            f"ORDER BY {order}, rowid"
+        ).fetchall()
         conn.execute("ALTER TABLE feedback RENAME TO feedback_old")
         conn.execute(
             """CREATE TABLE feedback (
