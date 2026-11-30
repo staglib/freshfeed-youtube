@@ -82,9 +82,9 @@ Each has a regression test.
 
 Carried into `BACKLOG.md` (checkbox list at the top of that file):
 
-- [ ] Settings panel in the page (the knob API exists)
-- [ ] "More like this" as an item signal, separate from a channel vote
-- [ ] Quality design B behind a config weight (default 0)
-- [ ] Undated discovery rows rank as "fresh"
-- [ ] Per-bucket minimums
-- [ ] Phone/TV delivery
+- Settings panel in the page (the knob API exists)
+- "More like this" as an item signal, separate from a channel vote
+- Quality design B behind a config weight (default 0)
+- Undated discovery rows rank as "fresh"
+- Per-bucket minimums
+- Phone/TV delivery

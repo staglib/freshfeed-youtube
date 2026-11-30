@@ -676,3 +676,25 @@ Rollback is one line per feature; the phase is source-only, so `git revert` of
 `e4efbf1..929b901` restores Phase 2 behaviour. Nothing in this closeout rewrites an
 earlier record: `CLOSEOUT-PHASE-1.md`, `CLOSEOUT-PHASE-2.md` and the verification
 notes keep their original wording.
+
+## 2026-11-30 — Votes looked dead, and a 👎 was too harsh
+
+The owner clicked 👍 on the page and nothing happened. Two separate causes, both
+fixed:
+
+- **The page was opened as a file.** Votes need the loopback server (the token is
+  injected per request), and the **FreshFeed** shortcut pointed straight at
+  `today.html`. A click then did nothing at all — no error, no hint. The page now
+  says so when it has no token, the buttons are disabled with that reason, and a
+  new `bin/freshfeed-page` wrapper starts the server if it is not running and opens
+  the served URL. `freshfeed.desktop` points at it. The server also ignores a query
+  string on `/`, which had turned `/?v=123` into a 404 while testing.
+- **One 👎 muted the whole channel.** That was too harsh for a single click. A 👎
+  now dismisses that video and counts against the channel; the channel is muted
+  only after `feedback.mute_after` (default 3) **more downs than ups**, and an 👍
+  on any video from it clears the deficit (an up-vote deletes the channel's down
+  rows). Verified: one down leaves the channel in the pool, three mutes it, an up
+  restores it.
+
+Muting is derived from the feedback rows, not a separate flag, so there is one
+source of truth and `freshfeed knobs --clear-feedback` resets everything.

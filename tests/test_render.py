@@ -219,6 +219,22 @@ class TestMergeWarningsNoColon(unittest.TestCase):
             conn.close()
 
 
+class TestVoteUi(unittest.TestCase):
+    def test_vote_buttons_exist_and_are_js_only(self):
+        doc = _render([_pick()])
+        self.assertEqual(doc.count('data-vote="up"'), 1)
+        self.assertEqual(doc.count('data-vote="down"'), 1)
+        self.assertIn('class="vote js-only"', doc)
+
+    def test_a_file_copy_is_told_why_votes_are_off(self):
+        doc = _render([_pick()])
+        self.assertIn('id="vote-hint"', doc)
+        self.assertIn("Votes are off", doc)
+        # the hint only appears when there is no server token
+        self.assertIn("document.body.dataset.feedbackToken", render.JS)
+        self.assertIn('note.hidden = false', render.JS)
+
+
 class TestPlayLinks(unittest.TestCase):
     """One click must start playback: every anchor carries autoplay."""
 

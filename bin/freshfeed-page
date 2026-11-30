@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Open today's page with voting enabled.
+#
+# The votes need the loopback server, so start one if it is not already up and
+# then open the served page. Opening the .html file directly leaves the buttons
+# inert, which is exactly the confusion this wrapper exists to remove.
+set -euo pipefail
+PORT="${FRESHFEED_PORT:-8765}"
+HOST=127.0.0.1
+
+if ! curl -fsS -o /dev/null --max-time 2 "http://$HOST:$PORT/api/knobs"; then
+  cd "$(dirname "$(readlink -f "$0")")/.."
+  nohup python3 -m freshfeed serve --port "$PORT" >/dev/null 2>&1 &
+  for _ in $(seq 1 40); do
+    sleep 0.25
+    if curl -fsS -o /dev/null --max-time 1 "http://$HOST:$PORT/api/knobs"; then break; fi
+  done
+fi
+exec xdg-open "http://$HOST:$PORT/"

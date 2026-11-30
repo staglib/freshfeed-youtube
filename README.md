@@ -1,3 +1,9 @@
+---
+status: active
+summary: "Personal YouTube feed that shows only videos you have not seen; Phase 3 closed 2026-11-30 — click-to-play page, duplicate gate on, thumbs via a local server."
+updated: 2026-11-30
+---
+
 # freshfeed-youtube
 
 A personal, local feed of YouTube videos that are provably new to one viewer.

@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 
 from .config import BandsConfig, Config
 from .corpus import Thresholds, thresholds
-from . import dup
+from . import db, dup
 from .select import Pick, allowed_row as _allowed_row, mark_served as _mark_served
 
 BANDS = ("depth", "adjacent", "novel")
@@ -194,9 +194,6 @@ def candidates(
            AND v.is_short = 0
            AND NOT EXISTS (SELECT 1 FROM watched w WHERE w.video_id = v.video_id)
            AND NOT EXISTS (SELECT 1 FROM dismissed d WHERE d.video_id = v.video_id)
-           AND COALESCE((SELECT f.verdict FROM feedback f
-                          WHERE f.channel_id = v.channel_id
-                          ORDER BY f.ts DESC, f.rowid DESC LIMIT 1), '') <> 'down'
 
            AND NOT EXISTS (SELECT 1 FROM videos s
                             WHERE s.channel_id = v.channel_id AND s.served_on = ?)
@@ -204,9 +201,12 @@ def candidates(
         """,
         (day, cutoff, cutoff),
     ).fetchall()
+    muted = db.muted_channels(conn, cfg.feedback.mute_after)
     out = []
     languages = cfg.filters.languages
     for r in rows:
+        if r["channel_id"] in muted:
+            continue
         if languages and not _allowed_row(
             conn, r["video_id"], r["title"], languages, r["channel_id"]
         ):

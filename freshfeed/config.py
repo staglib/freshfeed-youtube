@@ -72,6 +72,17 @@ class FiltersConfig:
 
 
 @dataclass
+class FeedbackConfig:
+    """How many 👎 before a channel is muted.
+
+    One click must never silence a channel: a 👎 is "not this one" plus a penalty,
+    and the channel is only muted once it has ``mute_after`` more downs than ups.
+    """
+
+    mute_after: int = 3
+
+
+@dataclass
 class DupConfig:
     """Near-duplicate / same-theme suppression.
 
@@ -148,6 +159,7 @@ class Config:
     filters: FiltersConfig = field(default_factory=FiltersConfig)
     quality: QualityConfig = field(default_factory=QualityConfig)
     dup: DupConfig = field(default_factory=DupConfig)
+    feedback: FeedbackConfig = field(default_factory=FeedbackConfig)
 
     def path(self, value: str) -> Path:
         return Path(os.path.expanduser(value))
@@ -185,6 +197,11 @@ fetch_timeout = 15
 # throttle then breaks playback in FreeTube. Repeated runs on the same day stop
 # fetching once this is spent.
 daily_budget = 250
+
+[feedback]
+# A 👎 dismisses that video and counts against the channel. The channel is only
+# muted once it has this many more downs than ups, so one click never silences it.
+mute_after = 3
 
 [dup]
 # Near-duplicate / same-theme suppression. Ships DARK: enabled = false measures
@@ -304,6 +321,7 @@ def load(path: str | None = None) -> Config:
     filters_raw = raw.get("filters", {})
     quality_raw = raw.get("quality", {})
     dup_raw = raw.get("dup", {})
+    feedback_raw = raw.get("feedback", {})
 
     buckets = [
         Bucket(name=b.get("name", "untitled"), query=b.get("query", ""))
@@ -398,6 +416,9 @@ def load(path: str | None = None) -> Config:
             cosine=float(dup_raw.get("cosine", 0.18)),
             trigram=float(dup_raw.get("trigram", 0.12)),
             theme_cap=int(dup_raw.get("theme_cap", 2)),
+        ),
+        feedback=FeedbackConfig(
+            mute_after=int(feedback_raw.get("mute_after", 3)),
         ),
     )
     # Knob overrides live in the database, so they only apply when this config

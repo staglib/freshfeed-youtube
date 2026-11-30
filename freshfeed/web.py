@@ -25,6 +25,7 @@ import secrets
 import sqlite3
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
 from pathlib import Path
 
 from . import config, db
@@ -111,7 +112,8 @@ class Handler(BaseHTTPRequestHandler):
         if not _host_ok(self.headers.get("Host", "")):
             self._json(403, {"error": "loopback only"})
             return
-        if self.path in ("/", "/index.html"):
+        path = urlsplit(self.path).path  # ignore a cache-busting query string
+        if path in ("/", "/index.html"):
             page = self.cfg.path(self.cfg.output_dir) / "today.html"
             if not page.exists():
                 self._json(404, {"error": "no page yet; run `freshfeed run`"})
@@ -125,7 +127,7 @@ class Handler(BaseHTTPRequestHandler):
             )
             self._send(200, html.encode(), "text/html; charset=utf-8")
             return
-        if self.path == "/api/knobs":
+        if path == "/api/knobs":
             # Reload on read: `freshfeed knobs --reset` runs in another process,
             # and a long-running server must not keep serving stale values.
             try:
@@ -153,9 +155,9 @@ class Handler(BaseHTTPRequestHandler):
             self._json(400, {"error": "bad json"})
             return
 
-        if self.path == "/api/feedback":
+        if urlsplit(self.path).path == "/api/feedback":
             self._feedback(payload)
-        elif self.path == "/api/knob":
+        elif urlsplit(self.path).path == "/api/knob":
             self._knob(payload)
         else:
             self._json(404, {"error": "not found"})

@@ -664,3 +664,23 @@ def _rebuild_feedback(conn: sqlite3.Connection) -> None:
     except Exception:
         conn.execute("ROLLBACK")
         raise
+
+
+def muted_channels(conn: sqlite3.Connection, mute_after: int = 3) -> set[str]:
+    """Channels the owner has muted by down-voting several of their videos.
+
+    A single 👎 is a vote, not a ban: the channel is muted only once it has
+    ``mute_after`` more downs than ups. Up-voting anything from the channel
+    clears the deficit because `add_feedback` removes its down rows.
+    """
+    rows = conn.execute(
+        "SELECT channel_id, "
+        "       SUM(verdict = 'down') AS downs, "
+        "       SUM(verdict = 'up') AS ups "
+        "  FROM feedback WHERE channel_id IS NOT NULL GROUP BY channel_id"
+    ).fetchall()
+    return {
+        r["channel_id"]
+        for r in rows
+        if (r["downs"] or 0) >= mute_after and (r["downs"] or 0) > (r["ups"] or 0)
+    }

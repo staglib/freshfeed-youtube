@@ -11,13 +11,14 @@ Phase 3 closed 2026-11-30 — see [CLOSEOUT-PHASE-3.md](CLOSEOUT-PHASE-3.md).
 - [x] Channel quality, design A: display order plus a measured-poor guard
 - [x] Duplicate/theme gate: shipped dark, then enabled by the owner 2026-11-30 after `dup-report`
 - [x] Language checks: typed result, pacing, block cooldown, channel prior, degraded warning
-- [x] Local serve: thumbs up/down and tier-1 knob API on loopback
-- [ ] Settings panel in the page (the `/api/knob` API exists; no UI yet)
-- [ ] "More like this" as an item signal, separate from a channel vote
-- [ ] Quality design B: let quality influence which slots fill (config weight, default 0)
-- [ ] Undated discovery rows rank as "fresh"
-- [ ] Per-bucket minimums (one item from every query family per day)
-- [ ] Phone/TV delivery
+- [x] Local serve: thumbs up/down and tier-1 knob API on loopback; the FreshFeed shortcut now starts it
+- [x] A 👎 is a vote, not a ban: the channel is muted only after 3 net downs
+- [ ] Settings panel in the page (the `/api/knob` API exists; no UI yet) → [context](PHASE-3-PLAN.md#3-channel-quality-weight)
+- [ ] "More like this" as an item signal, separate from a channel vote → [context](PHASE-3-PLAN.md#the-loop-that-makes-it-worth-building)
+- [ ] Quality design B: let quality influence which slots fill (config weight, default 0) → [context](PHASE-3-PLAN.md#3-channel-quality-weight)
+- [ ] Undated discovery rows rank as "fresh" → [context](BACKLOG.md)
+- [ ] Per-bucket minimums (one item from every query family per day) → [context](BACKLOG.md)
+- [ ] Phone/TV delivery → [context](BACKLOG.md)
 
 ## Phase 3 — owner requests (2026-11-30)
 

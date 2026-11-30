@@ -325,10 +325,19 @@ JS = """
 })();
 
 // Votes are only live when the page came from the local server: the server
-// injects data-feedback-token on <body>. A file:// copy stays a plain page.
+// injects data-feedback-token on <body>. A file:// copy cannot record anything,
+// so say that instead of leaving a dead button.
 (function () {
   var token = document.body.dataset.feedbackToken;
-  if (!token) { return; }
+  if (!token) {
+    var note = document.getElementById("vote-hint");
+    if (note) { note.hidden = false; }
+    Array.prototype.forEach.call(document.querySelectorAll("[data-vote]"), function (b) {
+      b.disabled = true;
+      b.title = "Votes need the local server: run `freshfeed serve`";
+    });
+    return;
+  }
   document.addEventListener("click", function (ev) {
     var btn = ev.target.closest ? ev.target.closest("[data-vote]") : null;
     if (!btn) { return; }
@@ -413,7 +422,7 @@ def render_html(
     <div class="sub">{sub}</div>
     <div class="tags">{"".join(chips)}</div>
     <div class="hist">{_hist(p, now)}</div>
-    <div class="links"><a href="{play}" target="_blank" rel="noopener noreferrer">watch</a><button class="copy js-only" type="button" data-url="https://youtu.be/{vid}">copy link</button><button class="vote js-only" type="button" data-vote="up" data-video="{vid}" title="more from this channel">&#128077;</button><button class="vote js-only" type="button" data-vote="down" data-video="{vid}" title="never this channel again">&#128078;</button></div>
+    <div class="links"><a href="{play}" target="_blank" rel="noopener noreferrer">watch</a><button class="copy js-only" type="button" data-url="https://youtu.be/{vid}">copy link</button><button class="vote js-only" type="button" data-vote="up" data-video="{vid}" title="more from this channel">&#128077;</button><button class="vote js-only" type="button" data-vote="down" data-video="{vid}" title="not this one; the channel is muted only after several">&#128078;</button></div>
   </div>
 </li>"""
         )
@@ -449,6 +458,7 @@ def render_html(
 {health}
 </header>
 {warns}
+<div class="warn" id="vote-hint" hidden>Votes are off: this page was opened as a file. Run <code>freshfeed serve</code> — the FreshFeed shortcut now does that — and click a title there.</div>
 <div class="controls js-only">
   <input id="q" type="search" placeholder="filter title or channel" aria-label="Filter items">
   <select id="sort" aria-label="Sort items">

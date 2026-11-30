@@ -73,9 +73,6 @@ def candidates(
            AND v.published_at >= ?
            AND NOT EXISTS (SELECT 1 FROM watched w WHERE w.video_id = v.video_id)
            AND NOT EXISTS (SELECT 1 FROM dismissed d WHERE d.video_id = v.video_id)
-           AND COALESCE((SELECT f.verdict FROM feedback f
-                          WHERE f.channel_id = v.channel_id
-                          ORDER BY f.ts DESC, f.rowid DESC LIMIT 1), '') <> 'down'
 
            AND NOT EXISTS (
                  SELECT 1 FROM videos s
@@ -84,6 +81,9 @@ def candidates(
         """,
         (published_cutoff, day),
     ).fetchall()
+    muted = db.muted_channels(conn, cfg.feedback.mute_after)
+    if muted:
+        rows = [r for r in rows if r["channel_id"] not in muted]
     languages = cfg.filters.languages
     if languages:
         rows = [

@@ -67,6 +67,10 @@ class Server(unittest.TestCase):
         except urllib.error.HTTPError as exc:
             return exc.code, json.loads(exc.read() or b"{}")
 
+    def test_query_string_does_not_break_the_page_route(self):
+        with urllib.request.urlopen(self.url + "?v=123", timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+
     def test_page_gets_the_token_injected(self):
         with urllib.request.urlopen(self.url, timeout=5) as resp:
             body = resp.read().decode()
@@ -153,37 +157,51 @@ class Server(unittest.TestCase):
 
 
 class FeedbackEffect(unittest.TestCase):
-    def test_up_vote_undoes_a_down_vote(self):
-        cfg, _root = _setup()
-        conn = db.connect(cfg.path(cfg.db_path))
-        db.add_feedback(conn, "v1", "UC1", "down")
-        conn.commit()
-        self.assertEqual(len(bands.candidates(
-            conn, cfg, now=__import__("datetime").datetime.now(
-                __import__("datetime").timezone.utc), day=DAY)), 1)
-        db.add_feedback(conn, "v1", "UC1", "up")
-        conn.commit()
+    def _candidates(self, cfg, conn):
         from datetime import datetime, timezone
 
-        rows = bands.candidates(conn, cfg, now=datetime.now(timezone.utc), day=DAY)
-        conn.close()
-        self.assertEqual(len(rows), 2)
-    def test_a_down_vote_removes_the_channel_from_candidates(self):
+        return bands.candidates(conn, cfg, now=datetime.now(timezone.utc), day=DAY)
+
+    def test_one_down_vote_does_not_mute_the_channel(self):
         cfg, _root = _setup()
         conn = db.connect(cfg.path(cfg.db_path))
         db.add_feedback(conn, "v1", "UC1", "down")
         conn.commit()
-        rows = bands.candidates(
-            conn,
-            cfg,
-            now=__import__("datetime").datetime.now(
-                __import__("datetime").timezone.utc
-            ),
-            day=DAY,
-        )
+        rows = self._candidates(cfg, conn)
+        conn.close()
+        # a vote is not a ban: the channel keeps its other candidates
+        self.assertEqual(sorted(r.video_id for r in rows), ["v1", "v2"])
+
+    def test_three_down_votes_mute_the_channel(self):
+        cfg, _root = _setup()
+        conn = db.connect(cfg.path(cfg.db_path))
+        for i in range(cfg.feedback.mute_after):
+            db.upsert_video(
+                conn, f"m{i}", "UC1", f"more title {i}",
+                "2026-11-30T09:00:00+00:00", 0, 10, "rss",
+            )
+            db.add_feedback(conn, f"m{i}", "UC1", "down")
+        conn.commit()
+        rows = self._candidates(cfg, conn)
         conn.close()
         self.assertEqual([r.video_id for r in rows], ["v2"])
 
+    def test_an_up_vote_unmutes_the_channel(self):
+        cfg, _root = _setup()
+        conn = db.connect(cfg.path(cfg.db_path))
+        for i in range(cfg.feedback.mute_after):
+            db.upsert_video(
+                conn, f"m{i}", "UC1", f"more title {i}",
+                "2026-11-30T09:00:00+00:00", 0, 10, "rss",
+            )
+            db.add_feedback(conn, f"m{i}", "UC1", "down")
+        conn.commit()
+        self.assertEqual([r.video_id for r in self._candidates(cfg, conn)], ["v2"])
+        db.add_feedback(conn, "v1", "UC1", "up")
+        conn.commit()
+        rows = self._candidates(cfg, conn)
+        conn.close()
+        self.assertIn("v1", [r.video_id for r in rows])
     def test_an_up_vote_sorts_the_channel_first(self):
         cfg, _root = _setup()
         conn = db.connect(cfg.path(cfg.db_path))
