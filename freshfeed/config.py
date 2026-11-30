@@ -400,7 +400,10 @@ def load(path: str | None = None) -> Config:
             theme_cap=int(dup_raw.get("theme_cap", 2)),
         ),
     )
-    return apply_overrides(cfg, path)
+    # Knob overrides live in the database, so they only apply when this config
+    # actually owns a database: the default config, or one that names its own
+    # output.db_path. A throwaway config must never inherit the live knobs.
+    return apply_overrides(cfg, use_db=(not explicit) or ("db_path" in output))
 
 
 # Knobs the local page may change. Everything else stays a file edit.
@@ -419,13 +422,15 @@ def override_key(name: str) -> str:
     return f"override:{name}"
 
 
-def apply_overrides(cfg: Config, path: str | None = None) -> Config:
+def apply_overrides(cfg: Config, use_db: bool = True) -> Config:
     """Apply knob overrides recorded in the database, if there is one.
 
     The TOML file stays the baseline; a knob changed from the local page is
     stored as ``override:<name>`` in the ``rules`` table so there is an audit
     trail and `freshfeed knobs --reset` can drop it without editing the file.
     """
+    if not use_db:
+        return cfg
     db_path = Path(os.path.expanduser(cfg.db_path))
     if not db_path.exists():
         return cfg
