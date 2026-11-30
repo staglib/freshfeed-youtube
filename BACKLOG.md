@@ -3,6 +3,81 @@
 Not started. Ordered roughly by value, not by effort. Each entry says what it is,
 why it matters, and what must be true before it starts.
 
+## Phase 3 — owner requests (2026-11-30)
+
+Captured after the first real 50-item day. These outrank the knobs plan below.
+
+### A. Page: group by channel, thumbnail click, autoplay
+
+- **Group by channel** as a third view (list / grid / by channel) with a count on
+  each channel heading. Today it renders 50 groups of one: selection enforces one
+  video per channel per day (`bands.admissible`), so either raise
+  `general.max_per_channel` or accept that grouping only matters when several
+  channels are the exception. Decide the knob before building the view.
+- **Thumbnail is a link.** `.thumb` is currently a bare `div`; wrap it in the same
+  anchor as the title.
+- **Autoplay on click.** Point the anchors at `watch?v=…&autoplay=1` so one click
+  starts playback instead of landing paused. Keep the clean URL in `data-url` so
+  copy-link, the `.m3u` and the Haruna path stay canonical. A click is user
+  activation, so the browser should allow it; YouTube can still refuse (its own
+  autoplay setting, or a stalled handoff). Must be tested on a real click in the
+  in-app browser, and the page must be correct if it does not autoplay.
+
+### B. Suppress near-duplicates and same-subject items
+
+The owner's complaint: "too similar to others I've seen" and "the exact topic
+covered by another youtuber". The 2026-11-30 feed shows both (50 items, 50
+distinct channels — so this is not a channel problem):
+
+| repeat | items on 2026-11-30 |
+|---|---|
+| "from scratch" cooking | lasagna, giant lobster, freezer cooking, turducken |
+| car restoration | 3 items |
+| **Pop!_OS 26.04** | 2 channels, same release |
+| Linux desktop | Ubuntu, VMware-vs-Parallels, Pop!_OS ×2, Mint-vs-CachyOS, KDE |
+| same story | 2 Trump posts, 2 Rufus-the-bull clips |
+
+Why the current guards miss it: `max_per_bucket` counts *queries*, not subjects
+(all six Linux videos are different buckets), and `per_query_week_cap` never binds
+at 50 items/day. There is no candidate-to-candidate comparison at all.
+
+Plan — a title-similarity gate at selection time, reusing `corpus.tokenize`
+and the IDF table (no new network calls):
+
+1. reject a candidate whose title cosine against an **already-picked** item is
+   above a threshold (intra-day);
+2. reject a candidate too close to a title **served in the last N days**
+   (the "seen this before" case);
+3. both threshold and window are config knobs; count suppressions and surface
+   them as a warning so an over-aggressive gate is visible, not silent.
+
+What must be true first: a baseline of the current feed scored with the gate in
+dry-run, so the threshold is chosen from data rather than guessed.
+
+### C. Channel quality weight
+
+Weight selection by a channel-quality score, not just by title relevance:
+
+- **Subscriber count** — available now from the innertube `browse` call the
+  discovery client already makes. Verified 2026-11-30: returns
+  `"6.97 million subscribers"`. One request per new channel, cached.
+- **Channel age** — the About-tab `joinedDateText` did **not** appear in the WEB
+  browse response on 2026-11-30 (UNVERIFIED whether another client returns it).
+  Until proven, approximate age from the oldest upload already stored for the
+  channel, and say so in the field name.
+- **Cross-links** — how many distinct seeds/parents surfaced the channel.
+  `videos.bucket` is `related:<seed>` for expansion rows, so this is a local
+  `COUNT(DISTINCT)`, no network.
+
+Shape: `channels.quality REAL` plus its inputs and a `quality_at` timestamp via
+`_migrate`; multiply the ranking score by `(1 - w) + w * quality` so a weak
+channel is down-weighted, never banned. Must be deterministic, cached,
+budget-aware (inside `collect.daily_budget`) and must not change `verify`.
+
+Open question to settle before coding: quality should modulate *ranking*, but the
+day's allocation is quota-driven. Decide whether it reorders within a band
+(cheap, safe) or also feeds `allocate()` (bigger change).
+
 ## Phase 3 — knobs in a UI
 
 Captured 2026-11-29. Owner wants to **test Phase 2 first**; do not start until the
@@ -88,6 +163,14 @@ allocated, which is the point of the whole project.
   on pause/end (`PHASE-2-PROPOSAL.md` §12).
 - **Publish `watchlog`** as a standalone MIT sidecar, same section.
 - **Per-bucket minimums** (at least one item from every query family per day).
+- **Language verification depends on yt-dlp, which is IP-blocked.** On 2026-11-30,
+  after roughly 50 lookups, the existing `%(language)s|%(duration)s` call started
+  failing with "Sign in to confirm you're not a bot" (the daily run's rows were
+  already cached, so the served page is unaffected). Degradation is safe —
+  `_verify_served` caches nothing and the strict title heuristic decides — but new
+  videos then get the weaker check. Fix: read `defaultAudioLanguage` / `audioTracks`
+  and the length from the innertube `player` endpoint, which the discovery client
+  reaches without a block today, and keep yt-dlp as the fallback.
 - **Phone/TV delivery.**
 
 ## FreeTube playback: root cause and resolution (closed 2026-11-30)
@@ -121,18 +204,6 @@ and switching FreeTube to Invidious. All removed; settings reverted to stock.
 
 **Still true and useful:** `freshfeed play` (Haruna + yt-dlp) remains a working
 alternative, and yt-dlp at `~/.local/bin/yt-dlp` is what makes it work.
-
-## Smaller items (already known, unscheduled)
-
-- **Undated discovery rows rank as "fresh".** `bands.Candidate.rank_key` is
-  `published_at or first_seen`, so a row whose age text did not parse sorts as if
-  published today and jumps its bucket. Fix: a separate lower tier for undated rows.
-- **In-app dismiss** — see Phase 3 option 2.
-- **FreeTube upstream telemetry hook** — replace the DevTools port with an opt-in POST
-  on pause/end (`PHASE-2-PROPOSAL.md` §12).
-- **Publish `watchlog`** as a standalone MIT sidecar, same section.
-- **Per-bucket minimums** (at least one item from every query family per day).
-- **Phone/TV delivery.**
 
 ## FreeTube in-app playback: PoToken / client switch (attempted 2026-11-29, ABANDONED 2026-11-30)
 
