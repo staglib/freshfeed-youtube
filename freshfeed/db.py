@@ -68,11 +68,10 @@ CREATE TABLE IF NOT EXISTS rules (
 );
 
 CREATE TABLE IF NOT EXISTS feedback (
-  video_id   TEXT NOT NULL,
+  video_id   TEXT PRIMARY KEY,       -- one current verdict per video
   channel_id TEXT,
   verdict    TEXT NOT NULL,          -- 'up' | 'down'
-  ts         TEXT NOT NULL,
-  PRIMARY KEY (video_id, ts)
+  ts         TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS config_audit (
@@ -177,6 +176,27 @@ def _migrate(conn: sqlite3.Connection) -> None:
     ):
         if name not in ccols:
             conn.execute(f"ALTER TABLE channels ADD COLUMN {name} {decl}")
+    fcols = conn.execute("PRAGMA table_info(feedback)").fetchall()
+    if fcols:
+        pk = [c["name"] for c in fcols if c["pk"]]
+        if pk != ["video_id"]:
+            # The first version keyed on (video_id, ts), which made a verdict
+            # impossible to change. Rebuild with one row per video.
+            conn.execute("ALTER TABLE feedback RENAME TO feedback_old")
+            conn.execute(
+                """CREATE TABLE feedback (
+                     video_id   TEXT PRIMARY KEY,
+                     channel_id TEXT,
+                     verdict    TEXT NOT NULL,
+                     ts         TEXT NOT NULL
+                   )"""
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO feedback (video_id, channel_id, verdict, ts) "
+                "SELECT video_id, channel_id, verdict, ts FROM feedback_old "
+                "ORDER BY ts"
+            )
+            conn.execute("DROP TABLE feedback_old")
     wcols = {row["name"] for row in conn.execute("PRAGMA table_info(watched)")}
     if "title" not in wcols:
         conn.execute("ALTER TABLE watched ADD COLUMN title TEXT")
@@ -563,11 +583,35 @@ def set_channel_lang(conn: sqlite3.Connection, channel_id: str, code: str) -> No
 def add_feedback(
     conn: sqlite3.Connection, video_id: str, channel_id: str | None, verdict: str
 ) -> None:
+    """Record the current verdict for a video.
+
+    The primary key is the *video*, not (video, timestamp): a second click has to
+    replace the first, otherwise "down" is a one-way door and a mis-click mutes a
+    channel forever. An up-vote also clears any mute on that channel, so the
+    signal is always reversible from the page.
+    """
+    if verdict == "up" and channel_id:
+        conn.execute(
+            "DELETE FROM feedback WHERE channel_id = ? AND verdict = 'down'",
+            (channel_id,),
+        )
     conn.execute(
         "INSERT OR REPLACE INTO feedback (video_id, channel_id, verdict, ts) "
         "VALUES (?, ?, ?, ?)",
         (video_id, channel_id, verdict, utcnow()),
     )
+
+
+def clear_feedback(conn: sqlite3.Connection, channel_id: str | None = None) -> int:
+    if channel_id:
+        cur = conn.execute("DELETE FROM feedback WHERE channel_id = ?", (channel_id,))
+    else:
+        cur = conn.execute("DELETE FROM feedback")
+    return cur.rowcount or 0
+
+
+def cleared_feedback(conn: sqlite3.Connection, channel_id: str | None = None) -> int:
+    return clear_feedback(conn, channel_id)
 
 
 def channel_feedback(conn: sqlite3.Connection, channel_id: str) -> tuple[int, int]:

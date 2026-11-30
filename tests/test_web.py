@@ -117,8 +117,57 @@ class Server(unittest.TestCase):
         code, _ = self._post("/api/knob", {"name": "system.root"}, token=self.token)
         self.assertEqual(code, 400)
 
+    def test_bad_values_are_refused_not_stored(self):
+        for payload in (
+            {"name": "bands.depth_clamp", "value": "nope"},
+            {"name": "bands.depth_clamp", "value": [0, 0]},
+            {"name": "general.target_items", "value": 0},
+            {"name": "bands.depth", "value": -5},
+        ):
+            code, _ = self._post("/api/knob", payload, token=self.token)
+            self.assertEqual(code, 400, payload)
+        conn = db.connect(self.cfg.path(self.cfg.db_path))
+        left = conn.execute(
+            "SELECT COUNT(*) FROM rules WHERE key LIKE 'override:%'"
+        ).fetchone()[0]
+        conn.close()
+        self.assertEqual(left, 0)
+
+    def test_cross_origin_write_is_refused(self):
+        req = urllib.request.Request(
+            self.url.rstrip("/") + "/api/feedback",
+            data=json.dumps({"video_id": "v1", "verdict": "up"}).encode(),
+            headers={
+                "Content-Type": "application/json",
+                "X-FreshFeed-Token": self.token,
+                "Origin": "https://evil.example",
+            },
+        )
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(req, timeout=5)
+        self.assertEqual(ctx.exception.code, 403)
+
+    def test_ipv6_host_header_is_loopback(self):
+        self.assertTrue(web._host_ok("[::1]:8765"))
+        self.assertFalse(web._host_ok("evil.example:8765"))
+
 
 class FeedbackEffect(unittest.TestCase):
+    def test_up_vote_undoes_a_down_vote(self):
+        cfg, _root = _setup()
+        conn = db.connect(cfg.path(cfg.db_path))
+        db.add_feedback(conn, "v1", "UC1", "down")
+        conn.commit()
+        self.assertEqual(len(bands.candidates(
+            conn, cfg, now=__import__("datetime").datetime.now(
+                __import__("datetime").timezone.utc), day=DAY)), 1)
+        db.add_feedback(conn, "v1", "UC1", "up")
+        conn.commit()
+        from datetime import datetime, timezone
+
+        rows = bands.candidates(conn, cfg, now=datetime.now(timezone.utc), day=DAY)
+        conn.close()
+        self.assertEqual(len(rows), 2)
     def test_a_down_vote_removes_the_channel_from_candidates(self):
         cfg, _root = _setup()
         conn = db.connect(cfg.path(cfg.db_path))

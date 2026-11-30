@@ -20,6 +20,7 @@ Design rules:
 from __future__ import annotations
 
 import json
+import os
 import secrets
 import sqlite3
 import threading
@@ -32,7 +33,12 @@ LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 
 
 def token_path(cfg: config.Config) -> Path:
-    return Path(cfg.path("~/.local/state/freshfeed/web-token")).expanduser()
+    """Token file next to the database, so a QA copy has its own.
+
+    Previously this was one global file, which meant the test suite created and
+    read the owner's real token and two databases shared one credential.
+    """
+    return Path(cfg.path(cfg.db_path)).expanduser().parent / "web-token"
 
 
 def load_token(cfg: config.Config) -> str:
@@ -43,13 +49,21 @@ def load_token(cfg: config.Config) -> str:
             return token
     path.parent.mkdir(parents=True, exist_ok=True)
     token = secrets.token_urlsafe(32)
-    path.write_text(token + "\n", encoding="utf-8")
-    path.chmod(0o600)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(token + "\n")
     return token
 
 
 def _host_ok(host_header: str) -> bool:
-    host = (host_header or "").split(":")[0].strip("[]")
+    """True for a loopback Host, including the bracketed IPv6 form."""
+    value = (host_header or "").strip().lower()
+    if not value:
+        return False
+    if value.startswith("["):
+        host = value[1 : value.find("]")] if "]" in value else ""
+    else:
+        host = value.split(":")[0]
     return host in LOOPBACK
 
 
@@ -77,8 +91,13 @@ class Handler(BaseHTTPRequestHandler):
         if not _host_ok(self.headers.get("Host", "")):
             self._json(403, {"error": "loopback only"})
             return False
-        if self.headers.get("X-FreshFeed-Token") != self.token:
+        supplied = self.headers.get("X-FreshFeed-Token") or ""
+        if not secrets.compare_digest(supplied, self.token):
             self._json(403, {"error": "bad token"})
+            return False
+        origin = self.headers.get("Origin")
+        if origin and not _host_ok(origin.split("//")[-1]):
+            self._json(403, {"error": "cross-origin write refused"})
             return False
         return True
 
@@ -114,8 +133,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):  # noqa: N802
         if not self._authorised():
             return
-        length = int(self.headers.get("Content-Length") or 0)
-        if length > 4096:
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            self._json(400, {"error": "bad Content-Length"})
+            return
+        if length < 0 or length > 4096:
             self._json(413, {"error": "body too large"})
             return
         try:
@@ -154,15 +177,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def _knob(self, payload: dict) -> None:
         name = str(payload.get("name") or "")
-        caster = config.KNOBS.get(name)
-        if caster is None:
-            self._json(400, {"error": f"unknown knob: {name}"})
-            return
         try:
-            raw = payload.get("value")
-            value = config._pair(raw) if caster is config._pair else caster(raw)
-        except (TypeError, ValueError):
-            self._json(400, {"error": f"bad value for {name}"})
+            value = config.validate_knob(name, payload.get("value"))
+        except ValueError as exc:
+            self._json(400, {"error": str(exc)})
             return
         conn = self._conn()
         try:
@@ -176,9 +194,10 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             conn.close()
         try:
-            self.cfg = config.load(self.cfg.config_path)
-        except config.ConfigError:
-            pass
+            self.__class__.cfg = config.load(self.cfg.config_path)
+        except config.ConfigError as exc:
+            self._json(500, {"error": f"saved, but the config would not reload: {exc}"})
+            return
         self._json(200, {"ok": True, "name": name, "value": value})
 
 

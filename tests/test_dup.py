@@ -158,9 +158,6 @@ class TestCrossDay(unittest.TestCase):
         self.assertEqual(dup.cross_day([], ["x"], dup.Rules()), [None])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class TestReviewRegressions(unittest.TestCase):
     """Fixes from the 2026-11-30 review of the dark gate."""
@@ -190,3 +187,7 @@ class TestReviewRegressions(unittest.TestCase):
         self.assertEqual(rules.cosine, shipped.cosine)
         self.assertEqual(rules.trigram, shipped.trigram)
         self.assertEqual(rules.theme_cap, shipped.theme_cap)
+
+
+if __name__ == "__main__":
+    unittest.main()

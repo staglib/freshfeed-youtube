@@ -13,9 +13,9 @@ Working plan and open questions: `PHASE-3-PLAN.md`.
 - **Group by channel — CANCELLED (owner, 2026-11-30).** Selection enforces one
   video per channel per day (`bands.admissible`), so the view would have been 50
   headings with one item each. Not worth building.
-- **Thumbnail is a link.** `.thumb` is currently a bare `div`; wrap it in the same
+- [ ] **Thumbnail is a link.** `.thumb` is currently a bare `div`; wrap it in the same
   anchor as the title.
-- **Autoplay on click, all three links** (thumbnail, title, "watch"; DECIDED).
+- [ ] **Autoplay on click, all three links** (thumbnail, title, "watch"; DECIDED).
   Anchors point at `watch?v=…&autoplay=1` so one click starts playback instead of
   landing paused. Keep the clean URL in `data-url` so copy-link, the `.m3u` and
   the Haruna path stay canonical.
@@ -170,15 +170,15 @@ allocated, which is the point of the whole project.
 
 ## Smaller items (already known, unscheduled)
 
-- **Undated discovery rows rank as "fresh".** `bands.Candidate.rank_key` is
+- [ ] **Undated discovery rows rank as "fresh".** `bands.Candidate.rank_key` is
   `published_at or first_seen`, so a row whose age text did not parse sorts as if
   published today and jumps its bucket. Fix: a separate lower tier for undated rows.
-- **In-app dismiss** — see Phase 3 option 2.
-- **FreeTube upstream telemetry hook** — replace the DevTools port with an opt-in POST
+- [ ] **In-app dismiss** — see Phase 3 option 2.
+- [ ] **FreeTube upstream telemetry hook** — replace the DevTools port with an opt-in POST
   on pause/end (`PHASE-2-PROPOSAL.md` §12).
-- **Publish `watchlog`** as a standalone MIT sidecar, same section.
-- **Per-bucket minimums** (at least one item from every query family per day).
-- **Language verification depends on yt-dlp, which is IP-blocked.** On 2026-11-30,
+- [ ] **Publish `watchlog`** as a standalone MIT sidecar, same section.
+- [ ] **Per-bucket minimums** (at least one item from every query family per day).
+- [ ] **Language verification depends on yt-dlp, which is IP-blocked.** On 2026-11-30,
   after roughly 50 unpaced lookups, the existing `%(language)s|%(duration)s` call
   started returning "Sign in to confirm you're not a bot". Checked: every player
   client fails (`default`, `tv_simply`, `tv`, `ios`, `mweb`, `web_embedded`,
@@ -191,7 +191,7 @@ allocated, which is the point of the whole project.
   channel**, and show a "verification degraded" warning. Cookies from a dedicated
   throwaway account are the only thing that reliably clears it, and that is an
   owner decision, not a default.
-- **Phone/TV delivery.**
+- [ ] **Phone/TV delivery.**
 
 ## FreeTube playback: root cause and resolution (closed 2026-11-30)
 

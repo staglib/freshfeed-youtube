@@ -1325,6 +1325,62 @@ def select_picks_or_bands(conn, cfg, day):
     return select.picks_for_day(conn, day, cfg.filters.languages)
 
 
+def cmd_knobs(args: argparse.Namespace) -> int:
+    """List, reset or clear what the local page changed."""
+    cfg = config.load(args.config)
+    conn = _connect(cfg)
+    if args.clear_feedback:
+        removed = db.clear_feedback(conn)
+        conn.commit()
+        print(f"feedback   cleared {removed} verdict(s)")
+        conn.close()
+        return 0
+    if args.reset_all:
+        cur = conn.execute("DELETE FROM rules WHERE key LIKE 'override:%'")
+        conn.commit()
+        print(f"knobs      removed {cur.rowcount} override(s)")
+        conn.close()
+        return 0
+    if args.reset:
+        name = args.reset
+        if name not in config.KNOBS:
+            print(f"unknown knob: {name}", file=sys.stderr)
+            conn.close()
+            return 2
+        conn.execute(
+            "DELETE FROM rules WHERE key = ?", (config.override_key(name),)
+        )
+        db.audit(conn, name, "reset")
+        conn.commit()
+        print(f"knobs      reset {name} to the config file")
+        conn.close()
+        return 0
+
+    current = {
+        "general.target_items": cfg.target_items,
+        "general.max_per_channel": cfg.max_per_channel,
+        "bands.depth": cfg.bands.depth,
+        "bands.adjacent": cfg.bands.adjacent,
+        "bands.novel": cfg.bands.novel,
+        "bands.discovery_floor": cfg.bands.discovery_floor,
+        "bands.depth_clamp": list(cfg.bands.depth_clamp),
+    }
+    overrides = {
+        r["key"].split(":", 1)[1]: r["value"]
+        for r in conn.execute("SELECT key, value FROM rules WHERE key LIKE 'override:%'")
+    }
+    for name in config.KNOBS:
+        mark = "*" if name in overrides else " "
+        print(f" {mark} {name:<26} {current.get(name)}")
+    print("  (* = set from the local page; `freshfeed knobs --reset NAME`)")
+    ups, downs = conn.execute(
+        "SELECT SUM(verdict='up'), SUM(verdict='down') FROM feedback"
+    ).fetchone()
+    print(f"  feedback: {ups or 0} up, {downs or 0} down  (`--clear-feedback` to drop)")
+    conn.close()
+    return 0
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     """Serve today's page on loopback with thumbs and tier-1 knobs."""
     cfg = config.load(args.config)
@@ -1514,6 +1570,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--detach", action="store_true", help="launch and return immediately"
     )
     pl.set_defaults(func=cmd_play)
+
+    kn = sub.add_parser("knobs", help="list/reset knobs set from the local page")
+    kn.add_argument("--reset", metavar="NAME", help="drop one override")
+    kn.add_argument("--reset-all", action="store_true", help="drop every override")
+    kn.add_argument(
+        "--clear-feedback", action="store_true", help="forget every thumbs verdict"
+    )
+    kn.set_defaults(func=cmd_knobs)
 
     sv = sub.add_parser("serve", help="local page with thumbs + knobs (loopback)")
     sv.add_argument("--port", type=int, default=8765)

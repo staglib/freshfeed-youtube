@@ -194,8 +194,10 @@ def candidates(
            AND v.is_short = 0
            AND NOT EXISTS (SELECT 1 FROM watched w WHERE w.video_id = v.video_id)
            AND NOT EXISTS (SELECT 1 FROM dismissed d WHERE d.video_id = v.video_id)
-           AND NOT EXISTS (SELECT 1 FROM feedback f
-                            WHERE f.channel_id = v.channel_id AND f.verdict = 'down')
+           AND COALESCE((SELECT f.verdict FROM feedback f
+                          WHERE f.channel_id = v.channel_id
+                          ORDER BY f.ts DESC LIMIT 1), '') <> 'down'
+
            AND NOT EXISTS (SELECT 1 FROM videos s
                             WHERE s.channel_id = v.channel_id AND s.served_on = ?)
            AND (v.published_at >= ? OR (v.published_at IS NULL AND v.first_seen >= ?))
@@ -388,6 +390,7 @@ def select(
                         continue
                     if r.bucket and bucket_window.get(r.bucket, 0) >= cap:
                         continue
+                    gate_refused = False
                     if guard is not None:
                         reason = guard.check(r.title)
                         if reason is not None:
@@ -395,11 +398,10 @@ def select(
                             if cfg.dup.enabled:
                                 continue
                             # Dark mode: keep the item, but do NOT add it to the
-                            # guard — Enabled mode would have refused it, so the
+                            # guard — enabled mode would have refused it, so the
                             # simulated cluster must not include it either.
-                            accept(r, guard_add=False)
-                            break
-                    accept(r)
+                            gate_refused = True
+                    accept(r, guard_add=not gate_refused)
                     bucket_window[r.bucket] = bucket_window.get(r.bucket, 0) + 1
                     taken += 1
                     break

@@ -418,6 +418,41 @@ KNOBS = {
 }
 
 
+KNOB_RANGES = {
+    "general.target_items": (1, 200),
+    "general.max_per_channel": (1, 20),
+    "bands.depth": (0, 200),
+    "bands.adjacent": (0, 200),
+    "bands.novel": (0, 200),
+    "bands.discovery_floor": (0, 100),
+}
+
+
+def validate_knob(name: str, raw):
+    """Cast and range-check a knob value, or raise ValueError.
+
+    An unparseable clamp tuple used to cast to (0.0, 0.0) and return 200 OK,
+    which silently zeroed the band thresholds. Every knob now has a domain.
+    """
+    caster = KNOBS.get(name)
+    if caster is None:
+        raise ValueError(f"unknown knob: {name}")
+    if caster is _pair:
+        pair = _pair(raw)
+        lo, hi = pair
+        if not (0.0 <= lo < hi <= 1.0):
+            raise ValueError(f"{name} needs 0 <= lo < hi <= 1, got {raw!r}")
+        return pair
+    try:
+        value = caster(raw)
+    except (TypeError, ValueError):
+        raise ValueError(f"{name} needs a number, got {raw!r}") from None
+    lo, hi = KNOB_RANGES[name]
+    if not lo <= value <= hi:
+        raise ValueError(f"{name} must be between {lo} and {hi}, got {value}")
+    return value
+
+
 def override_key(name: str) -> str:
     return f"override:{name}"
 
