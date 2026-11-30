@@ -706,3 +706,46 @@ class TestFillTargets(unittest.TestCase):
         from freshfeed import queries
 
         self.assertEqual(queries._fill_targets((10, 10, 10), 24), (10, 10, 10))
+
+
+class TestMaxPerChannel(unittest.TestCase):
+    """The bands engine used to hard-cap one video per channel, ignoring the knob."""
+
+    def setUp(self):
+        self.conn = db.connect(":memory:")
+        db.init(self.conn)
+
+    def tearDown(self):
+        self.conn.close()
+
+    def test_knob_is_honoured(self):
+        for cid in ("UC1", "UC2"):
+            add_channel(self.conn, cid)
+            for i in range(3):
+                add_video(
+                    self.conn,
+                    f"{cid}v{i}",
+                    cid,
+                    title=f"{cid} item {i}",
+                    published=_iso(1),
+                    affinity=1.0,
+                )
+        cfg = config.Config(
+            target_items=4,
+            max_per_channel=2,
+            bands=config.BandsConfig(discovery_floor=0),
+        )
+        sel = bands.select(self.conn, cfg, _DummyCorpus(), now=NOW, day=DAY)
+        per = {}
+        for item in sel.items:
+            per[item.channel_id] = per.get(item.channel_id, 0) + 1
+        self.assertEqual(len(sel.items), 4)
+        self.assertEqual(per, {"UC1": 2, "UC2": 2})
+
+    def test_default_is_still_one(self):
+        add_channel(self.conn, "UC1")
+        for i in range(3):
+            add_video(self.conn, f"UC1v{i}", "UC1", published=_iso(1), affinity=1.0)
+        cfg = config.Config(target_items=3, bands=config.BandsConfig(discovery_floor=0))
+        sel = bands.select(self.conn, cfg, _DummyCorpus(), now=NOW, day=DAY)
+        self.assertEqual(len(sel.items), 1)

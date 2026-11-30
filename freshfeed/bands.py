@@ -325,19 +325,21 @@ def select(
 
     used = {"depth": 0, "adjacent": 0, "novel": 0}
     accepted: list[Candidate] = []
-    served_channels: set[str] = set()
+    per_channel: Counter[str] = Counter()
     pool_a_used = 0
     bands_map: dict[str, str] = {}
     affinities: dict[str, float] = {}
 
     def admissible(r: Candidate) -> bool:
-        return r.channel_id not in served_channels
+        # The bands engine used to hard-cap one video per channel and ignored
+        # general.max_per_channel entirely, so the dial did nothing here.
+        return per_channel[r.channel_id] < max(1, cfg.max_per_channel)
 
     def accept(r: Candidate, guard_add: bool = True) -> None:
         nonlocal pool_a_used
         accepted.append(r)
         used[r.band] += 1
-        served_channels.add(r.channel_id)
+        per_channel[r.channel_id] += 1
         bands_map[r.video_id] = r.band
         affinities[r.video_id] = r.affinity or 0.0
         if r.pool == "A":
