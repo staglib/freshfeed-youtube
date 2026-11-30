@@ -190,16 +190,18 @@ python3 -m unittest discover -s tests
 
 ## Install contract
 
-The project folder is referenced by absolute path in four places, because a timer
+The project folder is referenced by absolute path in five places, because a timer
 and a desktop launcher cannot guess it:
 
 - `~/.config/systemd/user/freshfeed.service` — `WorkingDirectory`
 - `~/.config/systemd/user/freshfeed-telemetry.service` — `WorkingDirectory`, `ExecStart`
 - `~/.local/share/applications/freetube-freshfeed.desktop` — `Exec`
+- `~/.local/share/applications/freshfeed-play.desktop` — `Exec`, `Icon` (points at
+  `bin/freshfeed` and `assets/freshfeed-play.svg`)
 - `~/.local/share/applications/freshfeed.desktop` — `Exec`
 
 `bin/freshfeed-open` resolves its own location, so the launcher survives a move.
-If you move or rename the folder, re-run the unit installs (above) and edit the two
+If you move or rename the folder, re-run the unit installs (above) and edit the three
 desktop files. Nothing else depends on the location.
 
 ## Constraints
