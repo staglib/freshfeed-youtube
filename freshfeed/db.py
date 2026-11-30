@@ -144,6 +144,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
         ("band", "TEXT"),
         ("bucket_kind", "TEXT"),
         ("date_source", "TEXT"),
+        ("duration_s", "INTEGER"),
     ):
         if name not in vcols:
             conn.execute(f"ALTER TABLE videos ADD COLUMN {name} {decl}")
@@ -449,4 +450,19 @@ def set_video_lang(conn: sqlite3.Connection, video_id: str, code: str) -> None:
            ON CONFLICT(video_id) DO UPDATE SET
              code = excluded.code, checked_at = excluded.checked_at""",
         (video_id, code or "", utcnow()),
+    )
+
+
+def set_video_duration(
+    conn: sqlite3.Connection, video_id: str, seconds: int | None
+) -> None:
+    """Store a video's length, when yt-dlp reported one.
+
+    Only called with a known value; never invents a duration for rows YouTube
+    answers ``NA`` for.
+    """
+    if seconds is None:
+        return
+    conn.execute(
+        "UPDATE videos SET duration_s = ? WHERE video_id = ?", (int(seconds), video_id)
     )

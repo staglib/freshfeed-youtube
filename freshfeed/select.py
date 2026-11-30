@@ -21,6 +21,14 @@ class Pick:
     views: int | None
     bucket: str
     pool: str
+    # Extra context for the page. Optional so selection code is unchanged.
+    band: str | None = None
+    source: str | None = None
+    affinity: float | None = None
+    duration_s: int | None = None
+    lang: str | None = None
+    channel_watch_count: int | None = None
+    channel_last_watched_at: str | None = None
 
 
 @dataclass
@@ -202,9 +210,14 @@ def picks_for_day(conn: sqlite3.Connection, day: str, languages=None) -> list[Pi
         SELECT v.video_id, v.channel_id, v.title, v.published_at, v.views,
                COALESCE(v.served_pool, '?') AS pool,
                COALESCE(v.bucket, c.bucket, 'unassigned') AS bucket,
-               c.name AS channel_name
+               c.name AS channel_name,
+               v.band, v.source, v.affinity, v.duration_s,
+               l.code AS lang,
+               c.watch_count AS channel_watch_count,
+               c.last_watched_at AS channel_last_watched_at
           FROM videos v
           LEFT JOIN channels c ON c.channel_id = v.channel_id
+          LEFT JOIN video_lang l ON l.video_id = v.video_id
          WHERE v.served_on = ?
          ORDER BY v.published_at DESC
         """,
@@ -224,6 +237,13 @@ def picks_for_day(conn: sqlite3.Connection, day: str, languages=None) -> list[Pi
             views=r["views"],
             bucket=r["bucket"],
             pool=r["pool"],
+            band=r["band"],
+            source=r["source"],
+            affinity=r["affinity"],
+            duration_s=r["duration_s"],
+            lang=(r["lang"] or None),
+            channel_watch_count=r["channel_watch_count"],
+            channel_last_watched_at=r["channel_last_watched_at"],
         )
         for r in rows
     ]

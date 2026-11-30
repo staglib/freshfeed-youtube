@@ -50,7 +50,7 @@ class TestVerifyServed(unittest.TestCase):
             answers = {"vidHi": "hi", "vidPl": "pl", "vidEn": "en-US"}
             with patch.object(lang, "ytdlp_path", return_value="/usr/bin/yt-dlp"):
                 with patch.object(
-                    lang, "detect_remote", side_effect=lambda v, timeout=30: answers[v]
+                    lang, "detect_meta", side_effect=lambda v, timeout=30: (answers[v], None)
                 ):
                     dropped = cli._verify_served(conn, self.cfg, self.day)
             self.assertEqual(dropped, 2)
@@ -84,7 +84,7 @@ class TestVerifyServed(unittest.TestCase):
                 ],  # Polish diacritics
             )
             with patch.object(lang, "ytdlp_path", return_value="/usr/bin/yt-dlp"):
-                with patch.object(lang, "detect_remote", return_value="NA"):
+                with patch.object(lang, "detect_meta", return_value=("NA", None)):
                     dropped = cli._verify_served(conn, self.cfg, self.day)
             # 'NA' -> strict title check: Polish letters are not English
             self.assertEqual(dropped, 1)
@@ -97,7 +97,7 @@ class TestVerifyServed(unittest.TestCase):
         try:
             _seed(conn, self.day, [("vidOk", "Big O's")])
             with patch.object(lang, "ytdlp_path", return_value="/usr/bin/yt-dlp"):
-                with patch.object(lang, "detect_remote", return_value="NA"):
+                with patch.object(lang, "detect_meta", return_value=("NA", None)):
                     dropped = cli._verify_served(conn, self.cfg, self.day)
             self.assertEqual(dropped, 0)
         finally:
@@ -108,7 +108,7 @@ class TestVerifyServed(unittest.TestCase):
         try:
             _seed(conn, self.day, [("vidX", "Anything")])
             with patch.object(lang, "ytdlp_path", return_value="/usr/bin/yt-dlp"):
-                with patch.object(lang, "detect_remote", return_value=None):
+                with patch.object(lang, "detect_meta", return_value=None):
                     dropped = cli._verify_served(conn, self.cfg, self.day)
             self.assertEqual(dropped, 0)
             self.assertEqual(db.video_lang(conn, "vidX"), (False, ""))
@@ -121,7 +121,7 @@ class TestVerifyServed(unittest.TestCase):
             _seed(conn, self.day, [("vidHi", "Some title")])
             db.set_video_lang(conn, "vidHi", "hi")
             with patch.object(lang, "ytdlp_path", return_value="/usr/bin/yt-dlp"):
-                with patch.object(lang, "detect_remote") as detect:
+                with patch.object(lang, "detect_meta") as detect:
                     dropped = cli._verify_served(conn, self.cfg, self.day)
             detect.assert_not_called()
             self.assertEqual(dropped, 1)
@@ -133,7 +133,7 @@ class TestVerifyServed(unittest.TestCase):
         try:
             _seed(conn, self.day, [("vidHi", "x")])
             cfg = config.Config()  # empty allow-list
-            with patch.object(lang, "detect_remote") as detect:
+            with patch.object(lang, "detect_meta") as detect:
                 self.assertEqual(cli._verify_served(conn, cfg, self.day), 0)
             detect.assert_not_called()
         finally:
@@ -184,3 +184,52 @@ class TestAllowedRow(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestDetectMetaParse(unittest.TestCase):
+    """One yt-dlp call returns language *and* duration."""
+
+    def _run(self, stdout: str):
+        import subprocess
+
+        done = subprocess.CompletedProcess(
+            args=[], returncode=0, stdout=stdout, stderr=""
+        )
+        with patch.object(lang, "ytdlp_path", return_value="/usr/bin/yt-dlp"):
+            with patch("freshfeed.lang.subprocess.run", return_value=done):
+                return lang.detect_meta("x")
+
+    def test_language_and_seconds(self):
+        self.assertEqual(self._run("en-US|754\n"), ("en-US", 754))
+
+    def test_na_language_and_na_duration(self):
+        self.assertEqual(self._run("NA|NA\n"), ("NA", None))
+
+    def test_live_stream_duration_none(self):
+        self.assertEqual(self._run("en|None\n"), ("en", None))
+
+    def test_zero_duration_is_not_recorded(self):
+        self.assertEqual(self._run("en|0\n"), ("en", None))
+
+    def test_empty_output_is_a_failed_lookup(self):
+        self.assertIsNone(self._run("\n"))
+
+    def test_negative_duration_rejected(self):
+        self.assertEqual(self._run("en|-5\n"), ("en", None))
+
+
+class TestVerifyStoresDuration(unittest.TestCase):
+    def test_duration_saved_from_the_same_call(self):
+        conn = _conn()
+        try:
+            _seed(conn, "2026-11-30", [("vidEn", "How to Fix a Leak")])
+            cfg = config.Config(filters=config.FiltersConfig(languages=["en"]))
+            with patch.object(lang, "ytdlp_path", return_value="/usr/bin/yt-dlp"):
+                with patch.object(lang, "detect_meta", return_value=("en-US", 754)):
+                    cli._verify_served(conn, cfg, "2026-11-30")
+            row = conn.execute(
+                "SELECT duration_s FROM videos WHERE video_id='vidEn'"
+            ).fetchone()
+            self.assertEqual(row["duration_s"], 754)
+        finally:
+            conn.close()

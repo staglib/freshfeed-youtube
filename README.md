@@ -10,6 +10,15 @@ YouTube in a new tab) or the Haruna playlist shortcut.** Phase 1 closeout is
 `CLOSEOUT-PHASE-1.md`; Phase 2 closeout is `CLOSEOUT-PHASE-2.md`; the design and its
 review rounds are `PHASE-2-PROPOSAL.md` (rev 4, signed off).
 
+## Where to look
+
+- [BACKLOG.md](BACKLOG.md) — open work and Phase 3 items.
+- [SPEC.md](SPEC.md) — the behaviour the feed must have.
+- [DECISIONS.md](DECISIONS.md) — settled design questions and their reasons.
+- [CLOSEOUT-PHASE-2.md](CLOSEOUT-PHASE-2.md) — Phase 2 closeout and test evidence.
+- [PHASE-2-PROPOSAL.md](PHASE-2-PROPOSAL.md) — design and review rounds (rev 4, signed off).
+- [verification-phase1-20261129.md](verification-phase1-20261129.md) — Phase 1 verification record.
+
 ## Why this exists
 
 The home feed and Up Next converge on the collaborative-filter cluster nearest the
@@ -141,6 +150,15 @@ First run writes `~/.config/freshfeed/config.toml` with defaults; edit it and re
 The page lands at `~/.local/share/freshfeed/out/today.html`; open it (the **FreshFeed**
 shortcut does this) and click a title to open it on YouTube in a new browser tab.
 Re-running the same day tops the list up to `target_items` instead of replacing it.
+
+The page is static and server-less. Without JavaScript it is a plain list of links;
+with it, the list gains a **grid/list toggle**, **filter** and **sort** (feed order,
+newest, views, channel), **copy link / copy all**, and **j/k/Enter/`/`** keyboard
+navigation. Each item shows its length, verified audio language, pool and band, how it
+was found (rss / discover / related), a title/history *match* score (similarity, not a
+probability), and the channel's **imported Takeout history** — labelled as imported
+because the feed no longer tracks live watches. Durations come free: the language check
+already calls yt-dlp once per video, and the same call now prints `%(duration)s`.
 
 ### Timer
 

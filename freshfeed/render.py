@@ -1,4 +1,10 @@
-"""Rendering: today.html, latest.json."""
+"""Rendering: today.html, latest.json.
+
+The page is static and server-less: every control is a progressive enhancement.
+Without JavaScript it is still a complete, readable list of links; the grid
+toggle, filter, sort, copy buttons and keyboard navigation only appear once the
+script has run. Nothing here writes to the database.
+"""
 
 from __future__ import annotations
 
@@ -37,6 +43,33 @@ def _views(n: int | None) -> str:
     return f"{n} views"
 
 
+def _dur(seconds: int | None) -> str:
+    if not seconds or seconds <= 0:
+        return ""
+    hours, rest = divmod(int(seconds), 3600)
+    minutes, secs = divmod(rest, 60)
+    if hours:
+        return f"{hours}:{minutes:02d}:{secs:02d}"
+    return f"{minutes}:{secs:02d}"
+
+
+def _runtime(items: list[Pick]) -> str:
+    """Total of the *known* durations, with the count it is based on."""
+    known = [p.duration_s for p in items if p.duration_s]
+    if not known:
+        return ""
+    total = sum(known)
+    hours, rest = divmod(total, 3600)
+    minutes = rest // 60
+    if hours:
+        text = f"{hours} h {minutes:02d} min"
+    else:
+        text = f"{minutes} min"
+    if len(known) < len(items):
+        return f"&#931; {text} known ({len(known)}/{len(items)} timed)"
+    return f"&#931; {text}"
+
+
 def _health(conn: sqlite3.Connection) -> list[str]:
     since = (
         (datetime.now(timezone.utc) - timedelta(days=3))
@@ -64,29 +97,226 @@ def _health(conn: sqlite3.Connection) -> list[str]:
 CSS = """
 :root { color-scheme: dark; }
 * { box-sizing: border-box; }
-body { margin: 0; padding: 32px 20px 64px; background: #14161a; color: #e6e8eb;
+body { margin: 0; padding: 24px 20px 64px; background: #14161a; color: #e6e8eb;
        font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-main { max-width: 860px; margin: 0 auto; }
+main { max-width: 1120px; margin: 0 auto; }
 h1 { font-size: 20px; margin: 0 0 4px; font-weight: 600; }
-.meta { color: #9aa3ad; font-size: 13px; margin-bottom: 8px; }
+.meta { color: #9aa3ad; font-size: 13px; margin-bottom: 4px; }
 .warn { border-left: 3px solid #d9a441; background: #241f14; color: #f0d9a8;
         padding: 8px 12px; margin: 12px 0; font-size: 13px; border-radius: 4px; }
-ul { list-style: none; padding: 0; margin: 20px 0 0; }
-li { display: flex; gap: 14px; padding: 14px 0; border-top: 1px solid #242a31; }
+
+/* Controls exist in the HTML but stay hidden until the script marks <html>. */
+.js-only { display: none; }
+.js .js-only { display: inline-flex; }
+.controls { position: sticky; top: 0; z-index: 3; gap: 8px; flex-wrap: wrap;
+            align-items: center; padding: 10px 0; margin: 14px 0 6px;
+            background: #14161a; border-bottom: 1px solid #242a31; }
+.controls input[type=search], .controls select, .controls button {
+  font: inherit; font-size: 13px; color: #e6e8eb; background: #1b1f25;
+  border: 1px solid #2c333c; border-radius: 6px; padding: 6px 10px; }
+.controls input[type=search] { min-width: 220px; }
+.controls button { cursor: pointer; }
+.controls button:hover, .controls select:hover { border-color: #3c4550; }
+.status { color: #7f8892; font-size: 12px; }
+
+ul { list-style: none; padding: 0; margin: 16px 0 0; }
+li { display: flex; gap: 14px; padding: 14px 0; border-top: 1px solid #242a31;
+     align-items: flex-start; }
 li:first-child { border-top: 0; }
-img { width: 168px; height: 94px; object-fit: cover; border-radius: 6px; background: #0b0d10; flex: none; }
+li.active { outline: 2px solid #3f6fd8; outline-offset: 4px; border-radius: 6px; }
+.thumb { position: relative; flex: none; }
+img { width: 168px; height: 94px; object-fit: cover; border-radius: 6px;
+      background: #0b0d10; display: block; }
+.dur { position: absolute; right: 4px; bottom: 4px; background: #000c;
+       color: #fff; font-size: 11px; padding: 1px 5px; border-radius: 3px; }
 .body { min-width: 0; }
 .title { font-size: 15px; font-weight: 600; margin: 0 0 4px; }
 .title a { color: #e6e8eb; text-decoration: none; }
 .title a:hover { text-decoration: underline; }
 .sub { color: #9aa3ad; font-size: 13px; }
 .sub .chan { color: #c8cdd3; }
-.tags { margin-top: 6px; font-size: 12px; color: #7f8892; }
-.tags span { margin-right: 10px; }
+.tags { margin-top: 6px; font-size: 12px; color: #7f8892; display: flex;
+        flex-wrap: wrap; gap: 6px; }
+.chip { background: #1b1f25; border: 1px solid #2a313a; border-radius: 999px;
+        padding: 1px 8px; }
+.chip.lang { border-color: #33507a; color: #a8c6f0; }
+.hist { color: #6f7780; font-size: 12px; margin-top: 4px; }
 .links { margin-top: 6px; font-size: 12px; }
-.links a { color: #6ea8fe; text-decoration: none; margin-right: 12px; }
+.links a, .links button { color: #6ea8fe; background: none; border: 0;
+                          padding: 0; margin-right: 12px; font: inherit;
+                          font-size: 12px; cursor: pointer; }
+.links button:hover, .links a:hover { text-decoration: underline; }
 footer { margin-top: 36px; color: #6f7780; font-size: 12px; }
+
+/* Grid view: one card per item, chosen by the script. */
+body[data-view="grid"] ul { display: grid; gap: 16px;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+body[data-view="grid"] li { display: block; padding: 10px; border: 1px solid #242a31;
+  border-radius: 10px; }
+body[data-view="grid"] .thumb { margin-bottom: 8px; }
+body[data-view="grid"] img { width: 100%; height: auto; aspect-ratio: 16 / 9; }
 """
+
+JS = """
+(function () {
+  "use strict";
+  var root = document.documentElement;
+  root.classList.add("js");
+  var body = document.body;
+  var feed = document.getElementById("feed");
+  var items = Array.prototype.slice.call(feed.querySelectorAll("li"));
+  var q = document.getElementById("q");
+  var sort = document.getElementById("sort");
+  var viewBtn = document.getElementById("view");
+  var copyAll = document.getElementById("copyall");
+  var status = document.getElementById("status");
+  var order = items.map(function (el, i) { el.dataset.index = i; return el; });
+
+  function say(msg) { status.textContent = msg; }
+
+  function store(key, value) {
+    try { localStorage.setItem(key, value); } catch (e) { /* private mode */ }
+  }
+  function load(key) {
+    try { return localStorage.getItem(key); } catch (e) { return null; }
+  }
+
+  function setView(mode) {
+    body.setAttribute("data-view", mode);
+    viewBtn.textContent = mode === "grid" ? "list" : "grid";
+    viewBtn.setAttribute("aria-pressed", mode === "grid" ? "true" : "false");
+    store("ff-view", mode);
+  }
+  setView(load("ff-view") === "grid" ? "grid" : "list");
+  viewBtn.addEventListener("click", function () {
+    setView(body.getAttribute("data-view") === "grid" ? "list" : "grid");
+  });
+
+  function apply() {
+    var needle = (q.value || "").toLowerCase().trim();
+    var shown = 0;
+    items.forEach(function (el) {
+      var hay = (el.dataset.title + " " + el.dataset.channel).toLowerCase();
+      var hit = !needle || hay.indexOf(needle) !== -1;
+      el.hidden = !hit;
+      if (hit) { shown += 1; }
+    });
+    var key = sort.value;
+    var sorted = order.slice();
+    if (key === "new") {
+      sorted.sort(function (a, b) {
+        return (b.dataset.published || "").localeCompare(a.dataset.published || "");
+      });
+    } else if (key === "views") {
+      sorted.sort(function (a, b) {
+        return (Number(b.dataset.views) || 0) - (Number(a.dataset.views) || 0);
+      });
+    } else if (key === "channel") {
+      sorted.sort(function (a, b) {
+        return (a.dataset.channel || "").localeCompare(b.dataset.channel || "");
+      });
+    } else {
+      sorted.sort(function (a, b) {
+        return Number(a.dataset.index) - Number(b.dataset.index);
+      });
+    }
+    sorted.forEach(function (el) { feed.appendChild(el); });
+    say(shown + " of " + items.length + " shown");
+  }
+  q.addEventListener("input", apply);
+  sort.addEventListener("change", function () {
+    store("ff-sort", sort.value);
+    apply();
+  });
+  var savedSort = load("ff-sort");
+  if (savedSort) {
+    for (var i = 0; i < sort.options.length; i += 1) {
+      if (sort.options[i].value === savedSort) { sort.value = savedSort; }
+    }
+  }
+  apply();
+
+  function copied(ok) {
+    say(ok ? "copied" : "copy blocked - select the link manually");
+  }
+
+  function copyText(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(
+        function () { copied(true); },
+        function () { copied(false); }
+      );
+      return;
+    }
+    var area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    var ok = false;
+    try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+    document.body.removeChild(area);
+    copied(ok);
+  }
+
+  feed.addEventListener("click", function (ev) {
+    var btn = ev.target.closest("button.copy");
+    if (!btn) { return; }
+    ev.preventDefault();
+    copyText(btn.dataset.url);
+  });
+  copyAll.addEventListener("click", function () {
+    var urls = order.filter(function (el) { return !el.hidden; })
+                    .map(function (el) { return el.dataset.url; });
+    copyText(urls.join("\\n"));
+  });
+
+  // Keyboard: j/k move, Enter opens, / searches. Never hijack typing.
+  var active = -1;
+  function visible() {
+    // DOM order, so j/k follow the current sort, not the feed order.
+    return Array.prototype.slice.call(feed.querySelectorAll("li"))
+                .filter(function (el) { return !el.hidden; });
+  }
+  function focusItem(n) {
+    var list = visible();
+    if (!list.length) { return; }
+    if (active >= 0 && items[active]) { items[active].classList.remove("active"); }
+    n = Math.max(0, Math.min(list.length - 1, n));
+    active = items.indexOf(list[n]);
+    list[n].classList.add("active");
+    list[n].scrollIntoView({ block: "nearest" });
+  }
+  document.addEventListener("keydown", function (ev) {
+    var tag = (ev.target.tagName || "").toLowerCase();
+    if (tag === "input" || tag === "select" || tag === "textarea") { return; }
+    if (ev.ctrlKey || ev.altKey || ev.metaKey) { return; }
+    var list = visible();
+    var pos = active >= 0 ? list.indexOf(items[active]) : -1;
+    if (ev.key === "j") { ev.preventDefault(); focusItem(pos + 1); }
+    else if (ev.key === "k") { ev.preventDefault(); focusItem(pos < 1 ? 0 : pos - 1); }
+    else if (ev.key === "Enter" && active >= 0) {
+      ev.preventDefault();
+      window.open(items[active].dataset.url, "_blank", "noopener");
+    } else if (ev.key === "/") {
+      ev.preventDefault();
+      q.focus();
+    }
+  });
+})();
+"""
+
+
+def _hist(p: Pick, now: datetime) -> str:
+    """Channel history from the imported Takeout export (not live watches)."""
+    count = p.channel_watch_count or 0
+    if count <= 0:
+        return "imported history: none"
+    age = _age(p.channel_last_watched_at, now) if p.channel_last_watched_at else ""
+    tail = f", last {age} ago" if age else ""
+    return f"imported history: watched {count}&times;{tail}"
 
 
 def render_html(
@@ -99,18 +329,48 @@ def render_html(
     rows = []
     for p in selection.items:
         vid = html.escape(p.video_id, quote=True)
+        title = html.escape(p.title)
+        channel = html.escape(p.channel_name or p.channel_id)
         thumb = f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg"
         watch = f"https://youtu.be/{vid}"
+        duration = _dur(p.duration_s)
+        dur_badge = f'<span class="dur">{duration}</span>' if duration else ""
+        chips = [f'<span class="chip">pool {html.escape(p.pool)}</span>']
+        if p.band:
+            chips.append(f'<span class="chip">{html.escape(p.band)}</span>')
+        if p.bucket and p.bucket != "unassigned":
+            chips.append(f'<span class="chip">{html.escape(p.bucket)}</span>')
+        if p.source:
+            chips.append(
+                f'<span class="chip" title="how it was found">{html.escape(p.source)}</span>'
+            )
+        if p.affinity is not None:
+            chips.append(
+                '<span class="chip" title="title/history similarity, not a probability">'
+                f"match {p.affinity:.2f}</span>"
+            )
+        if p.lang:
+            chips.insert(
+                0,
+                '<span class="chip lang" title="audio language, verified with yt-dlp">'
+                f"{html.escape(p.lang)}</span>",
+            )
+        sub = f'<span class="chan" dir="auto"><bdi>{channel}</bdi></span>'
+        age = _age(p.published_at, now)
+        if age:
+            sub += f" &middot; {age} ago"
+        views = _views(p.views)
+        if views:
+            sub += f" &middot; {views}"
         rows.append(
-            f"""<li>
-  <img src="{thumb}" alt="" loading="lazy">
+            f"""<li data-title="{html.escape(p.title, quote=True)}" data-channel="{html.escape(p.channel_name or p.channel_id, quote=True)}" data-views="{p.views or 0}" data-published="{html.escape(p.published_at or "", quote=True)}" data-url="https://youtu.be/{vid}">
+  <div class="thumb"><img src="{thumb}" alt="" loading="lazy">{dur_badge}</div>
   <div class="body">
-    <p class="title"><a href="{watch}" target="_blank" rel="noopener noreferrer">{html.escape(p.title)}</a></p>
-    <div class="sub"><span class="chan">{html.escape(p.channel_name or p.channel_id)}</span>
-      &middot; {_age(p.published_at, now)} ago &middot; {_views(p.views)}</div>
-    <div class="tags"><span>pool {p.pool}</span><span>{html.escape(p.bucket)}</span></div>
-    <div class="links"><a href="{watch}" target="_blank" rel="noopener noreferrer">watch on YouTube</a>
-      <a href="{watch}">copy link</a></div>
+    <p class="title" dir="auto"><a href="{watch}" target="_blank" rel="noopener noreferrer">{title}</a></p>
+    <div class="sub">{sub}</div>
+    <div class="tags">{"".join(chips)}</div>
+    <div class="hist">{_hist(p, now)}</div>
+    <div class="links"><a href="{watch}" target="_blank" rel="noopener noreferrer">watch</a><button class="copy js-only" type="button" data-url="https://youtu.be/{vid}">copy link</button></div>
   </div>
 </li>"""
         )
@@ -118,24 +378,54 @@ def render_html(
     warns = "".join(
         f'<div class="warn">{html.escape(w)}</div>' for w in selection.warnings
     )
-    health = " &middot; ".join(html.escape(h) for h in _health(conn))
+    health_list = _health(conn)
+    health = (
+        f'<div class="meta">{" &middot; ".join(html.escape(h) for h in health_list)}</div>'
+        if health_list
+        else ""
+    )
+    runtime = _runtime(selection.items)
+    runtime_meta = (
+        f'<div class="meta">{runtime} of video &middot; '
+        "next run 09:00&ndash;09:10 (catch-up if the machine was off)</div>"
+        if runtime
+        else '<div class="meta">next run 09:00&ndash;09:10 (catch-up if the machine was off)</div>'
+    )
     doc = f"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8">
+<html lang="en" class="nojs"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
 <title>FreshFeed — {now:%Y-%m-%d}</title>
 <style>{CSS}</style></head>
-<body><main>
+<body data-view="list"><main>
+<header>
 <h1>FreshFeed</h1>
 <div class="meta">{now:%A %d %B %Y, %H:%M} &middot; {len(selection.items)} items
  &middot; {selection.pool_a_used} from never-watched channels ({selection.pool_a_share:.0%})</div>
-<div class="meta">{health}</div>
+{runtime_meta}
+{health}
+</header>
 {warns}
-<ul>{"".join(rows)}</ul>
+<div class="controls js-only">
+  <input id="q" type="search" placeholder="filter title or channel" aria-label="Filter items">
+  <select id="sort" aria-label="Sort items">
+    <option value="feed">feed order</option>
+    <option value="new">newest first</option>
+    <option value="views">most viewed</option>
+    <option value="channel">by channel</option>
+  </select>
+  <button id="view" type="button" aria-pressed="false">grid</button>
+  <button id="copyall" type="button">copy all links</button>
+  <span id="status" class="status" role="status" aria-live="polite"></span>
+</div>
+<ul id="feed">{"".join(rows)}</ul>
 <footer>pool A = no watch in {lookback_days} days or never watched.
+ "Imported history" comes from the Google Takeout export, not live tracking.
  Seen here once, clicked or not, it is never offered again.
  Dismiss anything else: <code>freshfeed dismiss &lt;video-id&gt;</code>.
+ Keyboard: <kbd>j</kbd>/<kbd>k</kbd> move, <kbd>Enter</kbd> opens, <kbd>/</kbd> filters.
 </footer>
-</main></body></html>
+</main><script>{JS}</script></body></html>
 """
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(doc, encoding="utf-8")
@@ -156,7 +446,11 @@ def render_json(selection: Selection, out: Path, now: datetime) -> None:
                 "title": p.title,
                 "published_at": p.published_at,
                 "views": p.views,
+                "duration_s": p.duration_s,
+                "lang": p.lang,
                 "bucket": p.bucket,
+                "band": p.band,
+                "source": p.source,
                 "pool": p.pool,
                 "url": f"https://youtu.be/{p.video_id}",
             }

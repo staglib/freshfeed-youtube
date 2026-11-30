@@ -307,7 +307,12 @@ def cmd_discover(args: argparse.Namespace) -> int:
 
 
 def _merge_warnings(conn: sqlite3.Connection, day: str, warnings: list[str]) -> None:
-    """Append this run's warnings to the day's, without duplicating them."""
+    """Append this run's warnings to the day's, one per kind.
+
+    A warning whose text before the first colon matches an existing one replaces
+    it, so two runs do not leave "discovery floor partial: 6/10" and "… 1/10" on
+    the page at the same time.
+    """
     key = f"warn:{day}"
     try:
         stored = json.loads(db.get_rule(conn, key, "[]") or "[]")
@@ -315,7 +320,13 @@ def _merge_warnings(conn: sqlite3.Connection, day: str, warnings: list[str]) -> 
         stored = []
     if not isinstance(stored, list):
         stored = []
-    merged = stored + [w for w in warnings if w not in stored]
+
+    def kind(text: str) -> str:
+        return text.split(":", 1)[0]
+
+    replaced = {kind(w) for w in warnings}
+    merged = [w for w in stored if kind(w) not in replaced]
+    merged += [w for w in warnings if w not in merged]
     db.set_rule(conn, key, json.dumps(merged))
 
 
@@ -343,11 +354,13 @@ def _verify_served(conn: sqlite3.Connection, cfg: config.Config, day: str) -> in
     for row in rows:
         known, code = db.video_lang(conn, row["video_id"])
         if not known:
-            raw = lang.detect_remote(row["video_id"], timeout=cfg.filters.ytdlp_timeout)
-            if raw is None:
+            meta = lang.detect_meta(row["video_id"], timeout=cfg.filters.ytdlp_timeout)
+            if meta is None:
                 continue  # transient failure: retry next run, never cache it
+            raw, duration = meta
             code = lang.normalize(raw)
             db.set_video_lang(conn, row["video_id"], code)
+            db.set_video_duration(conn, row["video_id"], duration)
             checked += 1
         if not select.allowed_row(conn, row["video_id"], row["title"], languages):
             conn.execute(

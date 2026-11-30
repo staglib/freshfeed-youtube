@@ -197,11 +197,12 @@ def ytdlp_path() -> str | None:
     return None
 
 
-def detect_remote(video_id: str, timeout: int = 30) -> str | None:
-    """Real audio language reported by YouTube, or ``None`` if unavailable.
+def detect_meta(video_id: str, timeout: int = 30) -> tuple[str, int | None] | None:
+    """``(raw language, duration seconds)`` from one yt-dlp call.
 
-    Returns the raw value (``'en-US'``, ``'hi'``, ``'NA'``) so the caller can
-    tell "unknown" from "lookup failed". A failed lookup is not cached.
+    Both fields come from the same ``--print``, so resolving the audio language
+    also yields the length at no extra request. Returns ``None`` when the lookup
+    itself failed (so the caller can retry rather than cache a failure).
     """
     exe = ytdlp_path()
     if not exe:
@@ -214,7 +215,7 @@ def detect_remote(video_id: str, timeout: int = 30) -> str | None:
                 "--skip-download",
                 "--no-warnings",
                 "--print",
-                "%(language)s",
+                "%(language)s|%(duration)s",
                 url,
             ],
             capture_output=True,
@@ -228,4 +229,22 @@ def detect_remote(video_id: str, timeout: int = 30) -> str | None:
     lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
     if not lines:
         return None
-    return lines[0]
+    language, _, raw_duration = lines[0].partition("|")
+    duration: int | None = None
+    try:
+        seconds = float(raw_duration.strip())
+        if 0 < seconds < 10_000_000:
+            duration = int(round(seconds))
+    except ValueError:
+        pass
+    return language.strip(), duration
+
+
+def detect_remote(video_id: str, timeout: int = 30) -> str | None:
+    """Real audio language reported by YouTube, or ``None`` if unavailable.
+
+    Returns the raw value (``'en-US'``, ``'hi'``, ``'NA'``) so the caller can
+    tell "unknown" from "lookup failed". A failed lookup is not cached.
+    """
+    meta = detect_meta(video_id, timeout)
+    return None if meta is None else meta[0]

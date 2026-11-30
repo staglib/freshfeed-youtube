@@ -469,3 +469,35 @@ which verified the documented fix and advised plain `node` without an absolute p
 
 Deno remains the stricter sandbox; if it is installed it takes priority and this config
 becomes inert. Not installed (40 MB) — not needed.
+
+## 2026-11-30 — Page upgrade: grid, filter/sort, duration, context, keyboard
+
+Owner asked for quick wins on `today.html` (grid view, more info). Plan reviewed by
+`opencode-go/hungerg-free`, which approved with changes; its conditions were followed.
+
+Kept: grid/list toggle (localStorage, list is the no-JS default), client-side filter and
+sort, real copy-link/copy-all (the old "copy link" was a second navigation link), keyboard
+j/k/Enter/`/`, sticky controls, language chip, duration badge + known-only total runtime,
+and per-item context (pool, band, bucket, source, title/history match, imported channel
+history).
+
+Cut on the reviewer's advice: an inline YouTube iframe player. `youtube-nocookie` + `rel=0`
+still loads a third-party player that serves same-channel recommendations, which is the
+surface this project exists to avoid; external links and Haruna remain the playback paths.
+
+Reviewer conditions implemented:
+
+- **Progressive enhancement.** Controls live in the HTML but are hidden until the script
+  adds `.js`; without JS the page is the previous list of links. No `innerHTML`
+  (`textContent` only), localStorage and clipboard are wrapped with fallbacks.
+- **Honest labels.** Channel counts say "imported history" (Takeout, not live tracking);
+  affinity is labelled "match … similarity, not a probability".
+- **No writes.** The page only filters, sorts and copies the server-rendered items.
+- **Durations are known-only.** `lang.detect_meta` prints `%(language)s|%(duration)s` in the
+  same yt-dlp call; `duration_s` is a nullable `videos` column via the existing `_migrate`.
+  Cached or unfiltered rows simply stay NULL, and the header says "n/m timed" when partial.
+  A one-off backfill filled today's 50.
+
+Tests: `tests/test_render.py` (12) covers the no-JS baseline, escaping, duration/runtime,
+language chip, imported-history label, grid hooks and JSON fields; `test_langcheck` adds
+`detect_meta` parsing and duration storage. 185 tests green, `verify` green.
