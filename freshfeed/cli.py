@@ -762,8 +762,14 @@ def verify(
         out.append(("pool A share", False, "nothing served yet"))
 
     since = (now - timedelta(days=1)).isoformat()
+    # A run stopped by the shared daily request budget is the anti-throttle guard
+    # doing its job, not a broken source. Without this, any manually topped-up day
+    # reports "failed runs" and buries a real failure.
     failed = conn.execute(
-        "SELECT COUNT(*) FROM runs WHERE error IS NOT NULL AND ts >= ?", (since,)
+        "SELECT COUNT(*) FROM runs WHERE error IS NOT NULL AND ts >= ? "
+        "AND error NOT LIKE '%budget%' "
+        "AND error NOT LIKE '%DailyBudgetExhausted%'",
+        (since,),
     ).fetchone()[0]
     out.append(("source errors in last 24h", failed == 0, f"{failed} failed runs"))
 
@@ -824,6 +830,17 @@ def verify(
         except ValueError:
             continue
         quota_days += 1
+        total_served = conn.execute(
+            "SELECT COUNT(*) FROM videos WHERE served_on = ?", (d,)
+        ).fetchone()[0]
+        quota_total = sum(q for q in quota.values() if q > 0)
+        # A manual `--more N` makes the day longer than the allocation. Compare
+        # the shares the quota implies at that length, so a deliberate top-up is
+        # not reported as a drift.
+        if quota_total and total_served > quota_total:
+            quota = {
+                b: round(q * total_served / quota_total) for b, q in quota.items()
+            }
         actual = {
             r["band"]: r["n"]
             for r in conn.execute(

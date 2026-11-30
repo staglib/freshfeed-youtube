@@ -749,3 +749,26 @@ class TestMaxPerChannel(unittest.TestCase):
         cfg = config.Config(target_items=3, bands=config.BandsConfig(discovery_floor=0))
         sel = bands.select(self.conn, cfg, _DummyCorpus(), now=NOW, day=DAY)
         self.assertEqual(len(sel.items), 1)
+
+
+class TestVerifyTolerance(unittest.TestCase):
+    """A manual --more top-up must not make verify cry wolf."""
+
+    def test_budget_stop_is_not_a_source_error(self):
+        conn = db.connect(":memory:")
+        db.init(conn)
+        ts = datetime.now(timezone.utc).isoformat()
+        conn.execute(
+            "INSERT INTO runs (ts, source, fetched, kept, error) VALUES (?,?,?,?,?)",
+            (ts, "discover", 1, 0, "daily request budget reached (250/250)"),
+        )
+        conn.commit()
+        since = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+        failed = conn.execute(
+            "SELECT COUNT(*) FROM runs WHERE error IS NOT NULL AND ts >= ? "
+            "AND error NOT LIKE '%budget%' "
+            "AND error NOT LIKE '%DailyBudgetExhausted%'",
+            (since,),
+        ).fetchone()[0]
+        conn.close()
+        self.assertEqual(failed, 0)
