@@ -44,6 +44,7 @@ class Candidate:
     # Channel quality (design A). None means "not measured", never "bad".
     quality: float | None = None
     coverage: float = 0.0
+    boost: int = 0
 
     @property
     def rank_key(self) -> str:
@@ -183,7 +184,9 @@ def candidates(
         SELECT v.video_id, v.channel_id, v.title, v.published_at, v.views,
                v.bucket, v.bucket_kind, v.source, v.first_seen, v.affinity,
                c.name AS channel_name, c.last_watched_at,
-               c.quality AS channel_quality, c.coverage AS channel_coverage
+               c.quality AS channel_quality, c.coverage AS channel_coverage,
+               (SELECT COUNT(*) FROM feedback f
+                 WHERE f.channel_id = v.channel_id AND f.verdict = 'up') AS channel_ups
           FROM videos v
           LEFT JOIN channels c ON c.channel_id = v.channel_id
          WHERE v.served_on IS NULL
@@ -191,6 +194,8 @@ def candidates(
            AND v.is_short = 0
            AND NOT EXISTS (SELECT 1 FROM watched w WHERE w.video_id = v.video_id)
            AND NOT EXISTS (SELECT 1 FROM dismissed d WHERE d.video_id = v.video_id)
+           AND NOT EXISTS (SELECT 1 FROM feedback f
+                            WHERE f.channel_id = v.channel_id AND f.verdict = 'down')
            AND NOT EXISTS (SELECT 1 FROM videos s
                             WHERE s.channel_id = v.channel_id AND s.served_on = ?)
            AND (v.published_at >= ? OR (v.published_at IS NULL AND v.first_seen >= ?))
@@ -220,6 +225,7 @@ def candidates(
                 last_watched_at=r["last_watched_at"],
                 quality=r["channel_quality"],
                 coverage=r["channel_coverage"] or 0.0,
+                boost=int(r["channel_ups"] or 0),
             )
         )
     return out
@@ -325,7 +331,7 @@ def select(
     def admissible(r: Candidate) -> bool:
         return r.channel_id not in served_channels
 
-    def accept(r: Candidate) -> None:
+    def accept(r: Candidate, guard_add: bool = True) -> None:
         nonlocal pool_a_used
         accepted.append(r)
         used[r.band] += 1
@@ -334,7 +340,7 @@ def select(
         affinities[r.video_id] = r.affinity or 0.0
         if r.pool == "A":
             pool_a_used += 1
-        if guard is not None:
+        if guard is not None and guard_add:
             guard.add(r.title)
 
     def take(rows_: list[Candidate], budget: int, only_pool_a: bool = False) -> int:
@@ -357,7 +363,7 @@ def select(
     ) -> int:
         taken = 0
         by_bucket: dict[str, list[Candidate]] = {}
-        for r in sorted(rows_, key=lambda r: r.rank_key, reverse=True):
+        for r in sorted(rows_, key=lambda r: (r.boost, r.rank_key), reverse=True):
             by_bucket.setdefault(r.bucket or "", []).append(r)
         buckets = sorted(by_bucket)
         cursors = {b: 0 for b in buckets}
@@ -388,6 +394,11 @@ def select(
                             dup_stats[reason.split(":", 1)[0]] += 1
                             if cfg.dup.enabled:
                                 continue
+                            # Dark mode: keep the item, but do NOT add it to the
+                            # guard — Enabled mode would have refused it, so the
+                            # simulated cluster must not include it either.
+                            accept(r, guard_add=False)
+                            break
                     accept(r)
                     bucket_window[r.bucket] = bucket_window.get(r.bucket, 0) + 1
                     taken += 1
@@ -426,6 +437,10 @@ def select(
         )
         for r in accepted
     ]
+
+    # A gate refusal after `allocate` can leave the day short; `short` was
+    # computed from pre-gate supply, so the real deficit has to win.
+    short = max(short, T - len(accepted))
 
     pool_a_available = sum(1 for r in rows if r.pool == "A")
     warnings: list[str] = []

@@ -160,3 +160,33 @@ class TestCrossDay(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestReviewRegressions(unittest.TestCase):
+    """Fixes from the 2026-11-30 review of the dark gate."""
+
+    def test_guard_honours_theme_df_min(self):
+        # "closer look" appears in only two titles; with theme_df_min=3 it must
+        # not cluster them. The guard previously used min_df=1 here.
+        titles = [
+            "ASMR Let Me Take a Closer Look at Your Face | Skin Exam RP",
+            "FORD GT41 (LMDh Hypercar) - CLOSER LOOK",
+        ] + [f"Unrelated Title Number {i} About Geography" for i in range(10)]
+        index = dup.Index(titles)
+        rules = dup.Rules(theme_df_min=3).scaled(len(titles))
+        guard = dup.Guard(index, rules)
+        guard.add(titles[0])
+        self.assertIsNone(guard.check(titles[1]))
+
+    def test_shouting_titles_do_not_make_every_word_a_name(self):
+        self.assertEqual(dup.named("CHAOS IN EERIE COUNTRY"), set())
+        self.assertIn("26.04", dup.named("CHAOS 26.04 EDITION"))
+
+    def test_rules_defaults_match_the_shipped_config(self):
+        from freshfeed import config
+
+        shipped = config.DupConfig()
+        rules = dup.Rules()
+        self.assertEqual(rules.cosine, shipped.cosine)
+        self.assertEqual(rules.trigram, shipped.trigram)
+        self.assertEqual(rules.theme_cap, shipped.theme_cap)

@@ -65,7 +65,7 @@ STOP = frozenset(
 )
 
 _TOKEN = re.compile(r"[a-z0-9]+(?:[.\-+][a-z0-9]+)*")
-_RAW_WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9.'\-+_!]*")
+_RAW_WORD = re.compile(r"[^\W_][\w.'\-+_!]*", re.UNICODE)
 _YEAR = re.compile(r"^(19|20)\d\d$")
 
 
@@ -98,15 +98,20 @@ def named(title: str) -> set[str]:
     it carries a digit, which keeps sentence-case titles ("How to …") from making
     every word look like a name.
     """
+    text = title or ""
+    letters = [c for c in text if c.isalpha()]
+    # A shouting title capitalises every word, which would make every word look
+    # like a name. In that case only digits/versions count as distinctive.
+    shouty = bool(letters) and sum(c.isupper() for c in letters) / len(letters) > 0.8
     out: set[str] = set()
-    for i, word in enumerate(_RAW_WORD.findall(title or "")):
+    for i, word in enumerate(_RAW_WORD.findall(text)):
         low = word.lower()
         if low in STOP or _YEAR.match(low):
             continue
         starts_mid = i > 0 and word[0].isupper()
         inner_cap = any(c.isupper() for c in word[1:])
         has_digit = any(c.isdigit() for c in word)
-        if starts_mid or inner_cap or has_digit:
+        if has_digit or (not shouty and (starts_mid or inner_cap)):
             out.add(low)
     return out
 
@@ -135,7 +140,7 @@ def trigram_jaccard(a: str, b: str) -> float:
 
 @dataclass
 class Rules:
-    cosine: float = 0.15
+    cosine: float = 0.18
     trigram: float = 0.12
     dup_df_max: int = 8
     theme_df_min: int = 3
@@ -219,9 +224,7 @@ class Index:
                 best = (df, tok)
         return best[1] if best else None
 
-    def shared_content(
-        self, a: str, b: str, max_df: int, min_df: int = 1
-    ) -> set[str]:
+    def shared_content(self, a: str, b: str, max_df: int, min_df: int = 1) -> set[str]:
         """Tokens two titles share that behave like a genre, not like a phrase.
 
         ``min_df`` is what separates the two: a genre word ("cook", "scratch")
@@ -271,7 +274,9 @@ class Guard:
             ):
                 return f"duplicate:{tok}"
             if len(
-                self.index.shared_content(title, other, self.rules.theme_df_max)
+                self.index.shared_content(
+                    title, other, self.rules.theme_df_max, self.rules.theme_df_min
+                )
             ) >= (self.rules.theme_shared):
                 thematic += 1
         if thematic >= self.rules.theme_cap:

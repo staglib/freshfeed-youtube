@@ -150,6 +150,9 @@ img { width: 168px; height: 94px; object-fit: cover; border-radius: 6px;
                           padding: 0; margin-right: 12px; font: inherit;
                           font-size: 12px; cursor: pointer; }
 .links button:hover, .links a:hover { text-decoration: underline; }
+.vote { font-size: 13px; padding: 0 2px; opacity: .55; }
+.vote:hover { opacity: 1; }
+.vote[data-sent] { opacity: 1; }
 footer { margin-top: 36px; color: #6f7780; font-size: 12px; }
 
 /* Grid view: one card per item, chosen by the script. */
@@ -320,6 +323,29 @@ JS = """
     }
   });
 })();
+
+// Votes are only live when the page came from the local server: the server
+// injects data-feedback-token on <body>. A file:// copy stays a plain page.
+(function () {
+  var token = document.body.dataset.feedbackToken;
+  if (!token) { return; }
+  document.addEventListener("click", function (ev) {
+    var btn = ev.target.closest ? ev.target.closest("[data-vote]") : null;
+    if (!btn) { return; }
+    ev.preventDefault();
+    var body = JSON.stringify({ video_id: btn.dataset.video, verdict: btn.dataset.vote });
+    fetch("/api/feedback", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-FreshFeed-Token": token },
+      body: body
+    }).then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); })
+      .then(function () {
+        btn.textContent = btn.dataset.vote === "up" ? "\u2714" : "\u2716";
+        btn.setAttribute("data-sent", "");
+      })
+      .catch(function () { btn.textContent = "!"; });
+  });
+})();
 """
 
 
@@ -387,7 +413,7 @@ def render_html(
     <div class="sub">{sub}</div>
     <div class="tags">{"".join(chips)}</div>
     <div class="hist">{_hist(p, now)}</div>
-    <div class="links"><a href="{play}" target="_blank" rel="noopener noreferrer">watch</a><button class="copy js-only" type="button" data-url="https://youtu.be/{vid}">copy link</button></div>
+    <div class="links"><a href="{play}" target="_blank" rel="noopener noreferrer">watch</a><button class="copy js-only" type="button" data-url="https://youtu.be/{vid}">copy link</button><button class="vote js-only" type="button" data-vote="up" data-video="{vid}" title="more from this channel">&#128077;</button><button class="vote js-only" type="button" data-vote="down" data-video="{vid}" title="never this channel again">&#128078;</button></div>
   </div>
 </li>"""
         )

@@ -10,6 +10,7 @@ import random
 import re
 import sqlite3
 import sys
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -27,6 +28,7 @@ from . import (
     lang,
     queries,
     quality,
+    web,
     render,
     report,
     rss,
@@ -1323,6 +1325,31 @@ def select_picks_or_bands(conn, cfg, day):
     return select.picks_for_day(conn, day, cfg.filters.languages)
 
 
+def cmd_serve(args: argparse.Namespace) -> int:
+    """Serve today's page on loopback with thumbs and tier-1 knobs."""
+    cfg = config.load(args.config)
+    conn = _connect(cfg)
+    page = cfg.path(cfg.output_dir) / "today.html"
+    conn.close()
+    if not page.exists():
+        print("no page yet; run `freshfeed run` first", file=sys.stderr)
+        return 2
+    httpd, url = web.serve(cfg, port=args.port)
+    print(f"serving   {url}  (Ctrl-C to stop)")
+    print("token     stored in ~/.local/state/freshfeed/web-token (0600)")
+    if args.open:
+        import webbrowser
+
+        webbrowser.open(url)
+    try:
+        threading.Event().wait()
+    except KeyboardInterrupt:
+        print("\nstopped")
+    finally:
+        httpd.shutdown()
+    return 0
+
+
 def cmd_dup_report(args: argparse.Namespace) -> int:
     """Dry run for the subject gate: what it would have caught, and why."""
     cfg = config.load(args.config)
@@ -1487,6 +1514,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--detach", action="store_true", help="launch and return immediately"
     )
     pl.set_defaults(func=cmd_play)
+
+    sv = sub.add_parser("serve", help="local page with thumbs + knobs (loopback)")
+    sv.add_argument("--port", type=int, default=8765)
+    sv.add_argument("--open", action="store_true", help="open a browser tab")
+    sv.set_defaults(func=cmd_serve)
 
     dp = sub.add_parser(
         "dup-report", help="near-duplicate / same-theme dry run (no changes)"

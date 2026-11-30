@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import json
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -399,4 +400,58 @@ def load(path: str | None = None) -> Config:
             theme_cap=int(dup_raw.get("theme_cap", 2)),
         ),
     )
+    return apply_overrides(cfg, path)
+
+
+# Knobs the local page may change. Everything else stays a file edit.
+KNOBS = {
+    "bands.depth": int,
+    "bands.adjacent": int,
+    "bands.novel": int,
+    "bands.discovery_floor": int,
+    "bands.depth_clamp": _pair,
+    "general.target_items": int,
+    "general.max_per_channel": int,
+}
+
+
+def override_key(name: str) -> str:
+    return f"override:{name}"
+
+
+def apply_overrides(cfg: Config, path: str | None = None) -> Config:
+    """Apply knob overrides recorded in the database, if there is one.
+
+    The TOML file stays the baseline; a knob changed from the local page is
+    stored as ``override:<name>`` in the ``rules`` table so there is an audit
+    trail and `freshfeed knobs --reset` can drop it without editing the file.
+    """
+    db_path = Path(os.path.expanduser(cfg.db_path))
+    if not db_path.exists():
+        return cfg
+    try:
+        conn = __import__("sqlite3").connect(db_path)
+        conn.row_factory = __import__("sqlite3").Row
+        rows = conn.execute(
+            "SELECT key, value FROM rules WHERE key LIKE 'override:%'"
+        ).fetchall()
+        conn.close()
+    except Exception:  # noqa: BLE001 - a missing/locked db must not break config
+        return cfg
+    for row in rows:
+        name = row["key"].split(":", 1)[1]
+        caster = KNOBS.get(name)
+        if caster is None:
+            continue
+        try:
+            value = json.loads(row["value"])
+            if caster is _pair:
+                value = _pair(value)
+            else:
+                value = caster(value)
+        except (TypeError, ValueError):
+            continue
+        section, _, field_name = name.partition(".")
+        target = cfg.bands if section == "bands" else cfg
+        setattr(target, field_name, value)
     return cfg

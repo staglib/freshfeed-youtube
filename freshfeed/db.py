@@ -67,6 +67,20 @@ CREATE TABLE IF NOT EXISTS rules (
   value TEXT
 );
 
+CREATE TABLE IF NOT EXISTS feedback (
+  video_id   TEXT NOT NULL,
+  channel_id TEXT,
+  verdict    TEXT NOT NULL,          -- 'up' | 'down'
+  ts         TEXT NOT NULL,
+  PRIMARY KEY (video_id, ts)
+);
+
+CREATE TABLE IF NOT EXISTS config_audit (
+  ts    TEXT NOT NULL,
+  key   TEXT NOT NULL,
+  value TEXT
+);
+
 CREATE TABLE IF NOT EXISTS dismissed (
   video_id TEXT PRIMARY KEY,
   reason   TEXT,
@@ -544,3 +558,30 @@ def set_channel_lang(conn: sqlite3.Connection, channel_id: str, code: str) -> No
         conn.execute(
             "UPDATE channels SET lang_mixed = 1 WHERE channel_id = ?", (channel_id,)
         )
+
+
+def add_feedback(
+    conn: sqlite3.Connection, video_id: str, channel_id: str | None, verdict: str
+) -> None:
+    conn.execute(
+        "INSERT OR REPLACE INTO feedback (video_id, channel_id, verdict, ts) "
+        "VALUES (?, ?, ?, ?)",
+        (video_id, channel_id, verdict, utcnow()),
+    )
+
+
+def channel_feedback(conn: sqlite3.Connection, channel_id: str) -> tuple[int, int]:
+    """(ups, downs) recorded for a channel."""
+    row = conn.execute(
+        "SELECT SUM(verdict = 'up') AS ups, SUM(verdict = 'down') AS downs "
+        "FROM feedback WHERE channel_id = ?",
+        (channel_id,),
+    ).fetchone()
+    return int(row["ups"] or 0), int(row["downs"] or 0)
+
+
+def audit(conn: sqlite3.Connection, key: str, value: str) -> None:
+    conn.execute(
+        "INSERT INTO config_audit (ts, key, value) VALUES (?, ?, ?)",
+        (utcnow(), key, value),
+    )

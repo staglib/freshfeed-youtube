@@ -73,6 +73,8 @@ def candidates(
            AND v.published_at >= ?
            AND NOT EXISTS (SELECT 1 FROM watched w WHERE w.video_id = v.video_id)
            AND NOT EXISTS (SELECT 1 FROM dismissed d WHERE d.video_id = v.video_id)
+           AND NOT EXISTS (SELECT 1 FROM feedback f
+                            WHERE f.channel_id = v.channel_id AND f.verdict = 'down')
            AND NOT EXISTS (
                  SELECT 1 FROM videos s
                   WHERE s.channel_id = v.channel_id AND s.served_on = ?)
