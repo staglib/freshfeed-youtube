@@ -216,6 +216,28 @@ class TestMergeWarningsNoColon(unittest.TestCase):
             conn.close()
 
 
+class TestSettingsPanel(unittest.TestCase):
+    def test_panel_exists_with_every_exposed_knob(self):
+        doc = _render([_pick()])
+        self.assertIn('id="settings"', doc)
+        for name in (
+            "general.target_items",
+            "general.max_per_channel",
+            "bands.depth",
+            "bands.adjacent",
+            "bands.novel",
+            "bands.discovery_floor",
+            "bands.depth_clamp",
+        ):
+            self.assertIn(f'data-knob="{name}"', doc, name)
+        self.assertIn('id="knob-status"', doc)
+
+    def test_panel_is_js_only_and_wired_to_the_api(self):
+        self.assertIn("#settings", render.CSS)
+        self.assertIn('"/api/knob"', render.JS)
+        self.assertIn('"/api/knobs"', render.JS)
+
+
 class TestVoteUi(unittest.TestCase):
     def test_vote_buttons_exist_and_are_js_only(self):
         doc = _render([_pick()])

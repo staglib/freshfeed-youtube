@@ -157,6 +157,21 @@ img { width: 168px; height: 94px; object-fit: cover; border-radius: 6px;
 .vote-status[data-kind="ok"] { color: #6ee7a0; }
 .vote-status[data-kind="bad"] { color: #ff8a8a; }
 .vote-status[data-kind="pending"] { color: #9aa4ae; }
+#settings { margin: 12px 0 0; font-size: 13px; display: block; }
+.knobs label.pair { flex-direction: row; align-items: center; gap: 6px; flex-wrap: wrap; }
+.knobs label.pair input { width: 80px; }
+.knobs .dash { color: #9aa4ae; }
+#settings summary { cursor: pointer; color: #6ea8fe; width: max-content; }
+.knobs { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+         gap: 8px 16px; margin: 10px 0 6px; }
+.knobs label { display: flex; flex-direction: column; gap: 3px; color: #9aa4ae; }
+.knobs input { width: 100%; padding: 4px 6px; border-radius: 5px;
+               border: 1px solid #2b3239; background: #12161a; color: #e6e8eb; }
+.knob-note { color: #9aa4ae; margin: 4px 0 0; }
+#knob-status { margin-left: 6px; }
+#knob-status[data-kind="ok"] { color: #6ee7a0; }
+#knob-status[data-kind="bad"] { color: #ff8a8a; }
+#knob-status[data-kind="pending"] { color: #9aa4ae; }
 footer { margin-top: 36px; color: #6f7780; font-size: 12px; }
 
 /* Grid view: one card per item, chosen by the script. */
@@ -324,6 +339,73 @@ JS = """
     } else if (ev.key === "/") {
       ev.preventDefault();
       q.focus();
+    }
+  });
+})();
+
+// Settings panel. Only live when the page came from the local server, because
+// writes need the token. Each change is saved straight away and says so; a
+// rejected value is shown with the server's reason instead of being swallowed.
+(function () {
+  var token = document.body.dataset.feedbackToken;
+  var panel = document.getElementById("settings");
+  if (!panel) { return; }
+  if (!token) { panel.hidden = true; return; }
+  panel.hidden = false;
+  var status = document.getElementById("knob-status");
+  function say(text, kind) {
+    if (!status) { return; }
+    status.textContent = text;
+    status.setAttribute("data-kind", kind);
+  }
+  function inputs(name) {
+    return Array.prototype.filter.call(
+      panel.querySelectorAll("[data-knob]"),
+      function (el) { return el.dataset.knob === name; }
+    );
+  }
+  fetch("/api/knobs", { headers: { "X-FreshFeed-Token": token } })
+    .then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); })
+    .then(function (data) {
+      Object.keys(data.knobs).forEach(function (name) {
+        var value = data.knobs[name];
+        inputs(name).forEach(function (el) {
+          if (Array.isArray(value)) {
+            el.value = el.dataset.pair === "hi" ? value[1] : value[0];
+          } else {
+            el.value = value;
+          }
+        });
+      });
+    })
+    .catch(function () { say("could not load current values", "bad"); });
+
+  function save(name, value) {
+    say("saving\u2026", "pending");
+    fetch("/api/knob", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-FreshFeed-Token": token },
+      body: JSON.stringify({ name: name, value: value })
+    }).then(function (r) {
+      return r.json().then(function (body) {
+        return r.ok ? body : Promise.reject(body.error || r.status);
+      });
+    }).then(function (body) {
+      say(name + " = " + JSON.stringify(body.value) + " saved (next run)", "ok");
+    }).catch(function (err) {
+      say("NOT saved: " + err, "bad");
+    });
+  }
+
+  panel.addEventListener("change", function (ev) {
+    var input = ev.target;
+    if (!input || !input.dataset || !input.dataset.knob) { return; }
+    var name = input.dataset.knob;
+    if (name === "bands.depth_clamp") {
+      var pair = inputs(name);
+      save(name, [parseFloat(pair[0].value), parseFloat(pair[1].value)]);
+    } else {
+      save(name, parseInt(input.value, 10));
     }
   });
 })();
@@ -530,6 +612,31 @@ def render_html(
   <button id="copyall" type="button">copy all links</button>
   <span id="status" class="status" role="status" aria-live="polite"></span>
 </div>
+<details id="settings" class="js-only" hidden>
+  <summary>settings</summary>
+  <div class="knobs">
+    <label>items per day
+      <input type="number" min="1" max="200" data-knob="general.target_items"></label>
+    <label>max per channel
+      <input type="number" min="1" max="20" data-knob="general.max_per_channel"></label>
+    <label>depth
+      <input type="number" min="0" max="200" data-knob="bands.depth"></label>
+    <label>adjacent
+      <input type="number" min="0" max="200" data-knob="bands.adjacent"></label>
+    <label>novel
+      <input type="number" min="0" max="200" data-knob="bands.novel"></label>
+    <label>discovery floor
+      <input type="number" min="0" max="100" data-knob="bands.discovery_floor"></label>
+    <label class="pair">strictness clamp
+      <input type="number" step="0.05" min="0" max="1" data-knob="bands.depth_clamp" data-pair="lo">
+      <span class="dash">&ndash;</span>
+      <input type="number" step="0.05" min="0" max="1" data-knob="bands.depth_clamp" data-pair="hi"></label>
+  </div>
+  <p class="knob-note">Changes are saved immediately and apply to the next run.
+    <code>freshfeed knobs --reset NAME</code> restores the config file value.
+    <span id="knob-status" data-kind=""></span></p>
+</details>
+
 <ul id="feed">{"".join(rows)}</ul>
 <footer>pool A = no watch in {lookback_days} days or never watched.
  "Imported history" comes from the Google Takeout export, not live tracking.

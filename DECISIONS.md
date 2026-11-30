@@ -719,3 +719,19 @@ The GLM sweep found no regressions (`regressions: none found`). Its three low
 findings are fixed here too: a non-ASCII token header returned a dropped
 connection instead of 403; token injection depended on a literal `<body ` in the
 page; and three test files kept `unittest.main()` above later test classes.
+
+## 2026-11-30 — Settings panel in the page
+
+The knob API existed with no UI. A collapsed `settings` block now sits under the
+toolbar and edits the tier-1 knobs in place: items per day, max per channel, the
+exploration triple, the discovery floor and the strictness clamp.
+
+- Values load from `GET /api/knobs` when the panel opens; every change posts to
+  `POST /api/knob` and reports the outcome in words ("saved … (next run)" or the
+  server's rejection reason), never silently.
+- It is `js-only` and hidden without a token, so a `file://` copy shows nothing.
+- Changes are overrides in the database; `freshfeed knobs --reset NAME` restores
+  the config file value.
+- Layout caught by a screenshot: the panel was inside the flex toolbar and the
+  clamp pair stacked vertically. It now sits below the toolbar as its own block,
+  with the pair inline.
