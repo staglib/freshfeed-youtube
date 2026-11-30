@@ -3,6 +3,20 @@
 Not started. Ordered roughly by value, not by effort. Each entry says what it is,
 why it matters, and what must be true before it starts.
 
+## Open work
+
+- [x] Page: thumbnail is a link, one click autoplays (all three links), keyboard Enter follows the anchor
+- [x] Channel quality, design A: display order plus a measured-poor guard
+- [ ] Duplicate/theme gate: judge `freshfeed dup-report --days 30`, then set `[dup] enabled = true`
+- [x] Language checks: typed result, pacing, block cooldown, channel prior, degraded warning
+- [x] Local serve: thumbs up/down and tier-1 knob API on loopback
+- [ ] Settings panel in the page (the `/api/knob` API exists; no UI yet)
+- [ ] "More like this" as an item signal, separate from a channel vote
+- [ ] Quality design B: let quality influence which slots fill (config weight, default 0)
+- [ ] Undated discovery rows rank as "fresh"
+- [ ] Per-bucket minimums (one item from every query family per day)
+- [ ] Phone/TV delivery
+
 ## Phase 3 — owner requests (2026-11-30)
 
 Captured after the first real 50-item day. These outrank the knobs plan below.

@@ -17,6 +17,7 @@ review rounds are `PHASE-2-PROPOSAL.md` (rev 4, signed off).
 - [DECISIONS.md](DECISIONS.md) — settled design questions and their reasons.
 - [CLOSEOUT-PHASE-2.md](CLOSEOUT-PHASE-2.md) — Phase 2 closeout and test evidence.
 - [PHASE-2-PROPOSAL.md](PHASE-2-PROPOSAL.md) — design and review rounds (rev 4, signed off).
+- [PHASE-3-PLAN.md](PHASE-3-PLAN.md) — page, duplicate gate, quality weight, language checks, and what the reviewers changed.
 - [verification-phase1-20261129.md](verification-phase1-20261129.md) — Phase 1 verification record.
 
 ## Why this exists
