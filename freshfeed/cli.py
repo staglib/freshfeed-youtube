@@ -322,7 +322,17 @@ def _merge_warnings(conn: sqlite3.Connection, day: str, warnings: list[str]) -> 
         stored = []
 
     def kind(text: str) -> str:
-        return text.split(":", 1)[0]
+        """Warnings of the same kind replace each other.
+
+        Most warnings are "kind: detail"; the few without a colon (e.g. "only
+        47/50 items available") key on their first word so repeated runs cannot
+        stack them.
+        """
+        head = text.split(":", 1)[0]
+        if ":" in text:
+            return head
+        words = head.split()
+        return words[0].lower() if words else text
 
     replaced = {kind(w) for w in warnings}
     merged = [w for w in stored if kind(w) not in replaced]

@@ -188,3 +188,31 @@ class TestMergeWarnings(unittest.TestCase):
             self.assertIn("pool A short: 3/5", stored)
         finally:
             conn.close()
+
+
+class TestFilterCss(unittest.TestCase):
+    def test_hidden_rule_beats_author_display(self):
+        # Regression: li { display: flex } overrode [hidden], so filtering only
+        # changed the count and left every card visible.
+        self.assertIn("[hidden] { display: none !important; }", render.CSS)
+
+    def test_keyboard_guard_skips_focused_controls(self):
+        self.assertIn('closest("button, a, summary")', render.JS)
+
+    def test_active_row_cleared_when_filtered_away(self):
+        self.assertIn("items[active].hidden", render.JS)
+
+
+class TestMergeWarningsNoColon(unittest.TestCase):
+    def test_first_word_is_the_kind(self):
+        from freshfeed import cli
+
+        conn = db.connect(":memory:")
+        db.init(conn)
+        try:
+            cli._merge_warnings(conn, "2026-11-30", ["only 47/50 items available"])
+            cli._merge_warnings(conn, "2026-11-30", ["only 49/50 items available"])
+            stored = json.loads(db.get_rule(conn, "warn:2026-11-30", "[]"))
+            self.assertEqual(stored, ["only 49/50 items available"])
+        finally:
+            conn.close()

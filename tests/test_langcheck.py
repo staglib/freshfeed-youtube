@@ -233,3 +233,33 @@ class TestVerifyStoresDuration(unittest.TestCase):
             self.assertEqual(row["duration_s"], 754)
         finally:
             conn.close()
+
+
+class TestDetectMetaFailures(unittest.TestCase):
+    def _call(self, **kw):
+        with patch.object(lang, "ytdlp_path", return_value="/usr/bin/yt-dlp"):
+            with patch("freshfeed.lang.subprocess.run", **kw) as run:
+                return lang.detect_meta("x")
+
+    def test_nonzero_exit_is_a_failed_lookup(self):
+        import subprocess
+
+        done = subprocess.CompletedProcess(args=[], returncode=1, stdout="", stderr="")
+        self.assertIsNone(self._call(return_value=done))
+
+    def test_timeout_is_a_failed_lookup(self):
+        import subprocess
+
+        self.assertIsNone(self._call(side_effect=subprocess.TimeoutExpired("x", 1)))
+
+    def test_missing_binary_is_a_failed_lookup(self):
+        self.assertIsNone(self._call(side_effect=FileNotFoundError))
+
+    def test_non_finite_duration_is_dropped(self):
+        import subprocess
+
+        for raw in ("inf", "nan", "1e12"):
+            done = subprocess.CompletedProcess(
+                args=[], returncode=0, stdout=f"en|{raw}\n", stderr=""
+            )
+            self.assertEqual(self._call(return_value=done), ("en", None), raw)

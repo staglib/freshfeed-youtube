@@ -97,6 +97,9 @@ def _health(conn: sqlite3.Connection) -> list[str]:
 CSS = """
 :root { color-scheme: dark; }
 * { box-sizing: border-box; }
+/* Author display rules below would otherwise beat the UA [hidden] rule, so
+   filtering would change only the count and leave cards on screen. */
+[hidden] { display: none !important; }
 body { margin: 0; padding: 24px 20px 64px; background: #14161a; color: #e6e8eb;
        font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
 main { max-width: 1120px; margin: 0 auto; }
@@ -221,6 +224,11 @@ JS = """
       });
     }
     sorted.forEach(function (el) { feed.appendChild(el); });
+    // The active row may have just been filtered away.
+    if (active >= 0 && items[active] && items[active].hidden) {
+      items[active].classList.remove("active");
+      active = -1;
+    }
     say(shown + " of " + items.length + " shown");
   }
   q.addEventListener("input", apply);
@@ -290,8 +298,10 @@ JS = """
     list[n].scrollIntoView({ block: "nearest" });
   }
   document.addEventListener("keydown", function (ev) {
+    // Never hijack typing or a focused control (button, link, summary).
     var tag = (ev.target.tagName || "").toLowerCase();
     if (tag === "input" || tag === "select" || tag === "textarea") { return; }
+    if (ev.target.closest && ev.target.closest("button, a, summary")) { return; }
     if (ev.ctrlKey || ev.altKey || ev.metaKey) { return; }
     var list = visible();
     var pos = active >= 0 ? list.indexOf(items[active]) : -1;
