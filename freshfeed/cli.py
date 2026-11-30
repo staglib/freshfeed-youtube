@@ -837,7 +837,11 @@ def verify(
         # A manual `--more N` makes the day longer than the allocation. Compare
         # the shares the quota implies at that length, so a deliberate top-up is
         # not reported as a drift.
-        if quota_total and total_served > quota_total:
+        if (
+            quota_total
+            and quota_total == cfg.target_items
+            and total_served > quota_total
+        ):
             quota = {
                 b: round(q * total_served / quota_total) for b, q in quota.items()
             }

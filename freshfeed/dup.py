@@ -227,7 +227,7 @@ class Index:
             df_count = counts.get(tok, 0)
             if df_count == 0 or df_count > max_df:
                 continue
-            if best is None or df_count < best[0]:
+            if best is None or (df_count, tok) < best:
                 best = (df_count, tok)
         return best[1] if best else None
 
