@@ -314,3 +314,12 @@ abandoned.
 Phase 2 closed: 144 tests green, `verify` 10/10. See `CLOSEOUT-PHASE-2.md`.
 Deferred to Phase 3 (blocked on real per-band attention): the UI knobs and in-app
 controls in `BACKLOG.md`.
+
+## 2026-11-30 — Schedule moved 06:30 → 09:00; FreeTube default quality 1080p
+
+- The daily run moved to **09:00** (`OnCalendar=*-*-* 09:00:00`; the PC is usually
+  asleep at 06:00, so a 06:30 run was firing late via `Persistent=true` catch-up).
+  `RandomizedDelaySec=600` is kept, so it fires 09:00–09:10.
+- FreeTube's player default was 720p (`defaultQuality` defaults to `"720"`); set
+  `defaultQuality = "1080"` in `~/.config/FreeTube/settings.db` while the app was
+  closed (backup taken).

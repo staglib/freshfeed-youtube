@@ -33,7 +33,7 @@ share 92% (46/50), no source errors in 24 h, V5 discovery 47 items over the week
 window, band split within ±3, query concentration ok, telemetry liveness
 (`history moved=True attached=True id-match 100%`).
 
-144 tests green. Timer scheduled (06:34 daily) and the telemetry sidecar is
+144 tests green. Timer scheduled (09:00 daily) and the telemetry sidecar is
 `active`/`enabled`.
 
 ## Operating runbook
@@ -52,7 +52,7 @@ systemctl --user list-timers freshfeed.timer
 systemctl --user status freshfeed-telemetry
 ```
 
-Automatic: 06:34 daily (the run), plus the telemetry sidecar (persistent). Watch
+Automatic: 09:00 daily (the run), plus the telemetry sidecar (persistent). Watch
 through the `FreeTube (FreshFeed)` launcher so the sidecar can attach and the daily
 playlist is written before the app starts.
 

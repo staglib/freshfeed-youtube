@@ -14,7 +14,7 @@ Working name: `freshfeed` (provisional; rename freely)
 | §8 pipeline | Implemented; discovery precedes collection; `queue.txt` not built |
 | §9 config | Implemented; `[discover]` and `[freetube]` sections added |
 | §10 outputs | `today.html` and `latest.json`; FreeTube playlist replaces `queue.txt` |
-| §11 scheduling | systemd user timer 06:30, `Persistent=true` |
+| §11 scheduling | systemd user timer 09:00, `Persistent=true` |
 | §12 observability | `runs` table, `verify`, per-source failure strings |
 | §14 acceptance | `verify` asserts 1, 2 and 4; `stats` reports the rest |
 
@@ -255,7 +255,7 @@ systemd user units, not cron:
 
 ```
 freshfeed.service   Type=oneshot, ExecStart=... --run
-freshfeed.timer     OnCalendar=*-*-* 06:30  Persistent=true
+freshfeed.timer     OnCalendar=*-*-* 09:00  Persistent=true
 ```
 
 `Persistent=true` covers missed runs after suspend. Failure surfaces via `systemctl --user
