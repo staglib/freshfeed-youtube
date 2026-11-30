@@ -14,6 +14,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
+from . import lang
 from .config import BandsConfig, Config
 from .corpus import Thresholds, thresholds
 from .select import Pick, mark_served as _mark_served
@@ -179,7 +180,10 @@ def candidates(
         (day, cutoff, cutoff),
     ).fetchall()
     out = []
+    languages = cfg.filters.languages
     for r in rows:
+        if languages and not lang.allowed(r["title"], languages):
+            continue
         out.append(
             Candidate(
                 video_id=r["video_id"],

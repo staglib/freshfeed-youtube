@@ -56,6 +56,13 @@ class ExpandConfig:
 
 
 @dataclass
+class FiltersConfig:
+    """Language allow-list for served items. Empty = no filtering."""
+
+    languages: list[str] = field(default_factory=list)
+
+
+@dataclass
 class TelemetryConfig:
     enabled: bool = True
     sample_ms: int = 1000
@@ -93,6 +100,7 @@ class Config:
     discover: DiscoverConfig = field(default_factory=DiscoverConfig)
     expand: ExpandConfig = field(default_factory=ExpandConfig)
     telemetry: TelemetryConfig = field(default_factory=TelemetryConfig)
+    filters: FiltersConfig = field(default_factory=FiltersConfig)
 
     def path(self, value: str) -> Path:
         return Path(os.path.expanduser(value))
@@ -107,6 +115,12 @@ max_per_bucket = 8
 max_age_days = 14
 min_unwatched_pct = 0.5
 lookback_days = 90
+
+[filters]
+# Language allow-list for served videos. Empty = no filter.
+# Codes: "en" (English), "ar" (Arabic). Latin-script titles are guessed by
+# function words; ambiguous short titles default to English.
+languages = []
 
 [collect]
 max_channels_per_run = 150
@@ -210,6 +224,7 @@ def load(path: str | None = None) -> Config:
     bands_raw = raw.get("bands", {})
     expand_raw = raw.get("expand", {})
     telemetry_raw = raw.get("telemetry", {})
+    filters_raw = raw.get("filters", {})
 
     buckets = [
         Bucket(name=b.get("name", "untitled"), query=b.get("query", ""))
@@ -279,6 +294,9 @@ def load(path: str | None = None) -> Config:
                 telemetry_raw.get("count_as_watched_frac", 0.5)
             ),
             port=int(telemetry_raw.get("port", 0)),
+        ),
+        filters=FiltersConfig(
+            languages=[str(x).lower() for x in filters_raw.get("languages", [])],
         ),
     )
     return cfg

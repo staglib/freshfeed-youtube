@@ -345,3 +345,23 @@ What changed:
 
 `verify` green (V9 skipped), tests green. FreeTube user data under
 `~/.config/FreeTube/` was left on disk (harmless; the corpus uses it if present).
+
+## 2026-11-30 — Language filter: English + Arabic only
+
+Owner: never serve videos that are not English or Arabic. Added a `[filters]
+languages` allow-list (empty disables) and `freshfeed/lang.py`, which classifies a
+title:
+
+- Arabic and any other non-Latin script are detected by **script** (reliable).
+- Latin-script text is classified by **function-word votes** over en/es/fr/de/pt/it.
+- Biased toward keeping English: an ambiguous short title defaults to English, and a
+  foreign winner needs **≥2** function words (so a single ambiguous token such as
+  "UN" or "la" never drops an English title).
+
+Hooked at `select.candidates` + `bands.candidates` (future picks) and at
+`picks_for_day` (page, `today`, `play`). Live config: `["en", "ar"]`. Tests:
+`tests/test_lang.py`. 153 tests green, `verify` green.
+
+Known limit: a short Latin-script title in another language with no common function
+words (a brand name) still passes. This is a filter, not a detector; it favours
+never dropping English.

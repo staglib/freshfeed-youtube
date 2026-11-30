@@ -7,6 +7,7 @@ import sqlite3
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
+from . import lang
 from .config import Config
 
 
@@ -48,7 +49,7 @@ def candidates(
     conn: sqlite3.Connection, cfg: Config, now: datetime, day: str
 ) -> list[sqlite3.Row]:
     published_cutoff = (now - timedelta(days=cfg.max_age_days)).isoformat()
-    return conn.execute(
+    rows = conn.execute(
         """
         SELECT v.video_id, v.channel_id, v.title, v.published_at, v.views,
                COALESCE(v.bucket, c.bucket, 'unassigned') AS bucket,
@@ -69,6 +70,10 @@ def candidates(
         """,
         (published_cutoff, day),
     ).fetchall()
+    languages = cfg.filters.languages
+    if languages:
+        rows = [r for r in rows if lang.allowed(r["title"], languages)]
+    return rows
 
 
 def select(
@@ -166,11 +171,12 @@ def mark_served(conn: sqlite3.Connection, picks: list[Pick], day: str) -> None:
     )
 
 
-def picks_for_day(conn: sqlite3.Connection, day: str) -> list[Pick]:
+def picks_for_day(conn: sqlite3.Connection, day: str, languages=None) -> list[Pick]:
     """Everything served on a given local day, newest first.
 
     Rendering from this (rather than from the current run's picks) keeps the page
-    complete when the timer runs twice in one day.
+    complete when the timer runs twice in one day. ``languages`` filters the
+    served items by language (None/empty = no filter).
     """
     rows = conn.execute(
         """
@@ -185,6 +191,8 @@ def picks_for_day(conn: sqlite3.Connection, day: str) -> list[Pick]:
         """,
         (day,),
     ).fetchall()
+    if languages:
+        rows = [r for r in rows if lang.allowed(r["title"], languages)]
     return [
         Pick(
             video_id=r["video_id"],

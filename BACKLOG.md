@@ -35,6 +35,22 @@ count, and the generated-query list with provenance (pin, unpin, edit one query)
 `target_items`, `max_age_days`, telemetry thresholds (`min_session_s`,
 `count_as_watched_s`, `count_as_watched_frac`), scheduler pause / run-now.
 
+### Per-item feedback: thumbs up / down (owner, 2026-11-30)
+
+The engine currently learns only from what is *watched*, and the watch sidecar is
+gone, so it learns from almost nothing. The owner wants a **thumbs up / thumbs
+down** on each served video to teach it directly.
+
+- **Up** — reinforce: raise the channel's and topic's weight in the affinity
+  corpus and prefer more from that channel/band.
+- **Down** — suppress: stop offering that channel (or topic), or drop its weight
+  hard. A signal about the *source*, not just the one video (that is `dismiss`).
+- **Needs a writable surface.** A static page cannot record a click; this belongs
+  with the local web UI option below: a stdlib `http.server` on loopback with a
+  `feedback(video_id, verdict, ts)` table and a token.
+- Must not bypass `verify`; feedback is a config/weight write and needs an audit
+  trail like any other knob.
+
 ### The loop that makes it worth building
 
 `freshfeed report` already prints served / sessions / median attention per band.

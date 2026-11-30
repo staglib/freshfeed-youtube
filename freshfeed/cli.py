@@ -518,7 +518,7 @@ def cmd_run(args: argparse.Namespace) -> int:
 
     # Render the whole day, not just this run, so a second run tops up rather
     # than replacing the page.
-    items = select.picks_for_day(conn, today)
+    items = select.picks_for_day(conn, today, cfg.filters.languages)
     day_sel = select.Selection(items=items)
     day_sel.pool_a_used = sum(1 for p in items if p.pool == "A")
     if sel:
@@ -853,7 +853,7 @@ def cmd_push(args: argparse.Namespace) -> int:
     cfg = config.load(args.config)
     conn = _connect(cfg)
     day = args.day or db.local_day()
-    items = select.picks_for_day(conn, day)
+    items = select.picks_for_day(conn, day, cfg.filters.languages)
     if not items:
         print(f"nothing served on {day}", file=sys.stderr)
         return 2
@@ -1011,7 +1011,7 @@ def cmd_today(args: argparse.Namespace) -> int:
     cfg = config.load(args.config)
     conn = _connect(cfg)
     day = args.day or db.local_day()
-    items = select.picks_for_day(conn, day)
+    items = select.picks_for_day(conn, day, cfg.filters.languages)
     if not items:
         print(f"nothing served on {day}")
         return 0
@@ -1176,7 +1176,7 @@ def cmd_play(args: argparse.Namespace) -> int:
 
 def select_picks_or_bands(conn, cfg, day):
     """Today's picks via whichever selector wrote them."""
-    return select.picks_for_day(conn, day)
+    return select.picks_for_day(conn, day, cfg.filters.languages)
 
 
 def cmd_report(args: argparse.Namespace) -> int:

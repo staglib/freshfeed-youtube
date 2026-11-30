@@ -41,7 +41,8 @@ resurfacing**, not a channel monoculture. Dedupe is the load-bearing feature.
 
 Inside `freshfeed/`, Phase 2 added `corpus.py` (affinity), `bands.py` (quota ledger),
 `queries.py` (generated searches), `expand.py` (related videos), `cdp.py` +
-`telemetry.py` (the sidecar) and `report.py`.
+`telemetry.py` (the sidecar, now unused) and `report.py`. `lang.py` is the language
+filter.
 
 Live data is **not** kept here:
 
@@ -73,6 +74,14 @@ Phase 2 could also read FreeTube's own `history.db` (titles and descriptions) an
 `subscription-cache.db` (videos already fetched, ingested as `freetube_cache`, never
 counted as discovery). FreeTube is gone now, so these are optional: if the files are
 absent the corpus simply uses the Takeout export.
+
+Served videos are filtered by language with `[filters] languages` (an allow-list;
+here `["en", "ar"]`). Titles are the only signal before a video is served, so the
+filter is heuristic (`freshfeed/lang.py`): Arabic and any other non-Latin script are
+detected by script, and Latin-script text by function words. It is biased toward
+keeping English — an ambiguous short title defaults to English and a foreign winner
+needs ≥2 function words — so a genuine English video is never dropped, at the cost of
+the occasional short foreign title slipping through.
 
 ## Usage
 
