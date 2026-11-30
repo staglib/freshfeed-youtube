@@ -449,3 +449,23 @@ Implementation:
   disk. It cannot replace Haruna for the feed. Removing the package also removed the
   distro `yt-dlp`/`deno`; the user's `~/.local/bin/yt-dlp` still resolves YouTube
   (falls back to `/usr/bin/node` for JS challenges) and was re-tested.
+
+## 2026-11-30 — yt-dlp's JS runtime: Node via user config
+
+Removing Tartube also removed its dependencies `yt-dlp`, `yt-dlp-ejs` and `deno`, so the
+surviving `~/.local/bin/yt-dlp` lost its JavaScript challenge solver and warned that
+"some formats may be missing". Second opinion requested from `opencode-go/glm-5.3-flash`,
+which verified the documented fix and advised plain `node` without an absolute path.
+
+`~/.config/yt-dlp/config` now holds `--js-runtimes node`. Verified:
+
+- `yt-dlp -v` with no flags reports `JS runtimes: node-24.22.3` and `[jsc:node] Solving JS
+  challenges using node` (solver lib v0.8.0).
+- `lang.detect_remote()` honours it: `en-US` -> `en`, `hi` -> `hi`.
+- A wrong runtime path only warns and still returns data, so a future Node removal
+  degrades rather than breaks.
+- Session PATH starts with `~/.local/bin`, so a desktop-launched Haruna finds yt-dlp;
+  `freshfeed play` also prepends it. Haruna reached MPRIS `Playing` on today's first item.
+
+Deno remains the stricter sandbox; if it is installed it takes priority and this config
+becomes inert. Not installed (40 MB) — not needed.

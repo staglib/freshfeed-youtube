@@ -61,6 +61,9 @@ Live data is **not** kept here:
   reached through `freshfeed play` and the "FreshFeed (Haruna)" shortcut. Haruna
   expands the generated m3u into a real playlist; `mpv --playlist` is the fallback
   when Haruna is not installed (`freshfeed play --player mpv` forces it).
+- `yt-dlp` needs a JavaScript runtime for YouTube's signature challenge. This machine
+  points it at Node (`~/.config/yt-dlp/config`: `--js-runtimes node`); without one
+  yt-dlp warns and may drop formats. Deno, if installed, takes priority automatically.
 - systemd user timer, not cron; `Persistent=true` covers missed runs after suspend.
 
 ## Data
