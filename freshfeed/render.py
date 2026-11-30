@@ -128,6 +128,7 @@ li { display: flex; gap: 14px; padding: 14px 0; border-top: 1px solid #242a31;
 li:first-child { border-top: 0; }
 li.active { outline: 2px solid #3f6fd8; outline-offset: 4px; border-radius: 6px; }
 .thumb { position: relative; flex: none; }
+.thumb a { display: block; }
 img { width: 168px; height: 94px; object-fit: cover; border-radius: 6px;
       background: #0b0d10; display: block; }
 .dur { position: absolute; right: 4px; bottom: 4px; background: #000c;
@@ -309,7 +310,10 @@ JS = """
     else if (ev.key === "k") { ev.preventDefault(); focusItem(pos < 1 ? 0 : pos - 1); }
     else if (ev.key === "Enter" && active >= 0) {
       ev.preventDefault();
-      window.open(items[active].dataset.url, "_blank", "noopener");
+      // Use the item's own anchor so Enter behaves exactly like a click
+      // (data-url is the clean link and would lose autoplay).
+      var a = items[active].querySelector(".title a");
+      if (a) { window.open(a.href, "_blank", "noopener"); }
     } else if (ev.key === "/") {
       ev.preventDefault();
       q.focus();
@@ -342,7 +346,10 @@ def render_html(
         title = html.escape(p.title)
         channel = html.escape(p.channel_name or p.channel_id)
         thumb = f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg"
+        # Clean URL for copy-link, the m3u and Haruna; the page anchors add
+        # autoplay so one click starts playback instead of landing paused.
         watch = f"https://youtu.be/{vid}"
+        play = f"https://www.youtube.com/watch?v={vid}&amp;autoplay=1"
         duration = _dur(p.duration_s)
         dur_badge = f'<span class="dur">{duration}</span>' if duration else ""
         chips = [f'<span class="chip">pool {html.escape(p.pool)}</span>']
@@ -374,13 +381,13 @@ def render_html(
             sub += f" &middot; {views}"
         rows.append(
             f"""<li data-title="{html.escape(p.title, quote=True)}" data-channel="{html.escape(p.channel_name or p.channel_id, quote=True)}" data-views="{p.views or 0}" data-published="{html.escape(p.published_at or "", quote=True)}" data-url="https://youtu.be/{vid}">
-  <div class="thumb"><img src="{thumb}" alt="" loading="lazy">{dur_badge}</div>
+  <div class="thumb"><a href="{play}" target="_blank" rel="noopener noreferrer"><img src="{thumb}" alt="" loading="lazy"></a>{dur_badge}</div>
   <div class="body">
-    <p class="title" dir="auto"><a href="{watch}" target="_blank" rel="noopener noreferrer">{title}</a></p>
+    <p class="title" dir="auto"><a href="{play}" target="_blank" rel="noopener noreferrer">{title}</a></p>
     <div class="sub">{sub}</div>
     <div class="tags">{"".join(chips)}</div>
     <div class="hist">{_hist(p, now)}</div>
-    <div class="links"><a href="{watch}" target="_blank" rel="noopener noreferrer">watch</a><button class="copy js-only" type="button" data-url="https://youtu.be/{vid}">copy link</button></div>
+    <div class="links"><a href="{play}" target="_blank" rel="noopener noreferrer">watch</a><button class="copy js-only" type="button" data-url="https://youtu.be/{vid}">copy link</button></div>
   </div>
 </li>"""
         )

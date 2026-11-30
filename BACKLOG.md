@@ -79,6 +79,14 @@ day's allocation is quota-driven. **Decided 2026-11-30: reorder within a band
 only**, not the allocation ledger — a weak channel loses a tie, it is never
 excluded.
 
+**Corrected after the HungerG review:** sorting a bucket by quality is *not*
+reorder-only — it changes which candidates fill the last slots. So the decision
+needs restating, and `PHASE-3-PLAN.md` §3 now offers A (true display reorder,
+membership unchanged) and B (soft prioritisation, membership changes and pushes
+the feed toward big old channels). Recommendation is A plus a narrow "measured
+and poor, so it loses a slot" guard, with B behind a default-zero weight.
+**Owner decision outstanding.**
+
 ## Phase 3 — knobs in a UI
 
 Captured 2026-11-29. Owner wants to **test Phase 2 first**; do not start until the

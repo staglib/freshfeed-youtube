@@ -45,7 +45,8 @@ class TestBaseline(unittest.TestCase):
         doc = _render([_pick()])
         self.assertIn('class="nojs"', doc)
         self.assertIn('id="feed"', doc)
-        self.assertIn('href="https://youtu.be/vid00000001"', doc)
+        # the clean link lives in data-url (copy/m3u); the anchors autoplay
+        self.assertIn('data-url="https://youtu.be/vid00000001"', doc)
         self.assertIn('target="_blank"', doc)
         # controls are in the HTML but hidden until the script runs
         self.assertIn('class="controls js-only"', doc)
@@ -216,3 +217,31 @@ class TestMergeWarningsNoColon(unittest.TestCase):
             self.assertEqual(stored, ["only 49/50 items available"])
         finally:
             conn.close()
+
+
+class TestPlayLinks(unittest.TestCase):
+    """One click must start playback: every anchor carries autoplay."""
+
+    PLAY = 'href="https://www.youtube.com/watch?v=vid00000001&amp;autoplay=1"'
+
+    def test_all_three_anchors_autoplay(self):
+        doc = _render([_pick()])
+        self.assertEqual(doc.count(self.PLAY), 3)  # thumbnail, title, watch
+        self.assertEqual(doc.count('rel="noopener noreferrer"'), 3)
+
+    def test_thumbnail_is_a_link(self):
+        doc = _render([_pick()])
+        # the image sits inside the anchor; the duration badge stays outside it
+        self.assertRegex(
+            doc, r'<div class="thumb"><a [^>]*autoplay=1[^>]*><img [^>]*></a>'
+        )
+
+    def test_clean_url_is_kept_for_copy(self):
+        doc = _render([_pick()])
+        # the li and the copy button keep the canonical link
+        self.assertEqual(doc.count('data-url="https://youtu.be/vid00000001"'), 2)
+        self.assertIn('data-url="https://youtu.be/vid00000001">copy link', doc)
+
+    def test_enter_opens_the_anchor_not_the_clean_url(self):
+        self.assertIn('querySelector(".title a")', render.JS)
+        self.assertNotIn("window.open(items[active].dataset.url", render.JS)

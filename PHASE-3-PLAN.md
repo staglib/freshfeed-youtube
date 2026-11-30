@@ -3,6 +3,17 @@
 Status: **draft for review.** No code written. Owner decisions already taken are
 marked DECIDED; anything else is a proposal, not a commitment.
 
+Reviewed 2026-11-30 by `opencode-go/hungerg-free`. Its corrections are folded in
+below and marked "after review". The three that changed the plan:
+
+- quality-primary bucket sorting **is not** "reorder only" — it changes which
+  candidates fill slots, so the earlier description was wrong and §3 now offers
+  two honest designs and asks the owner to choose;
+- the duplicate gate must prefilter cross-day rows **before** `allocate()` and
+  report its own shortage, because `short` is computed before the gate runs;
+- channel language must be a **prior**, never authority, and stopping a batch
+  needs a typed result from `lang.detect_meta`, which does not exist yet.
+
 Owner decisions (2026-11-30):
 
 - **Group-by-channel view: CANCELLED.** The selector enforces one video per
@@ -24,7 +35,10 @@ Scope: `freshfeed/render.py` only. No database reads or writes change.
    The clean `https://youtu.be/<id>` stays in `data-url` and in `latest.json`, so
    copy-link, the `.m3u` and the Haruna path are unchanged.
 3. The anchor is identical in href for all three, so keyboard Enter behaves the
-   same as a click.
+   same as a click. The custom `Enter` handler currently calls
+   `window.open(items[active].dataset.url)` (`render.py:310-312`), which bypasses
+   the anchor entirely and loses autoplay; it must open the selected item's
+   anchor `href` instead.
 
 Known limit, to be stated on the page if it bites: a click is user activation, so
 the browser should allow playback, but YouTube can still ignore `autoplay=1`
@@ -66,7 +80,9 @@ cosine) over all 1,225 pairs in today's 50:
   version — the one thing that identifies the subject — is discarded;
 - the highest scoring pair below the real duplicates was
   *"How To Make Turducken"* vs *"How to Connect Claude AI to Roblox Studio"* at
-  **0.35**, driven by `make`/`how`, which are not in the stopword list.
+  **0.35**. The only shared token is `make` (`how` is already a stopword; an
+  earlier draft of this note wrongly blamed it). That single common verb is
+  enough to out-score the genuine same-release pair.
 
 So a straight cosine gate would both **miss the owner's exact complaint** and
 **merge unrelated how-tos**. Threshold tuning alone cannot fix a bad feature.
@@ -84,32 +100,53 @@ So a straight cosine gate would both **miss the owner's exact complaint** and
    - keep bigrams, but weight a rare-token match (product/version) above a
      common-bigram match.
 2. **Similarity score** = IDF-weighted cosine over the v3 tokens, plus an
-   explicit rare-token overlap term. Threshold and the rare-token weight are the
+   explicit rare-token overlap term. The IDF table must be fitted over the
+   **candidates plus the served titles being compared**, not only the history
+   corpus: a rare product term that appears nowhere in the watch history has no
+   vocabulary entry today and is therefore invisible to the score
+   (`corpus.py:159-163,188-205`). Threshold and the rare-token weight are the
    two knobs, both config, both defaulted from the dry run.
-3. **Two comparisons**:
+   Character-trigram Jaccard on the raw title is kept as **corroboration**, not
+   the primary: the pair has to be near on both, which is what stops a single
+   common verb from carrying a false merge.
+3. **Canonicalise entities** before scoring: `26.04`, `build 42`, `gta 6`,
+   `pop_os` become stable tokens, so a version is compared as a version rather
+   than as digits that were thrown away.
+4. **Two comparisons**:
    - against items already accepted for the day (intra-day);
    - against titles served in the last `dup_lookback_days` (default 14) —
      the "I have seen this already" case.
-4. **Never starve the day.** A rejected candidate is skipped, selection
-   continues; if the day ends short the existing `only N/M items available`
-   warning fires, and a new `topic gate dropped N` warning makes the gate
-   visible. The gate must never be silent.
-5. **Dry-run first.** `freshfeed dup-report --days 30` scores every pair of
-   titles that were served on the same day, plus every candidate against the
-   prior 14 days, and prints a histogram plus the pairs above 0.4. The threshold
-   is chosen from that output, then written into config; the dry run stays as a
-   permanent diagnostic.
+5. **Placement, corrected after review.** Cross-day duplicates are filtered
+   **before `allocate()`**, where they are honestly just unavailable supply.
+   Intra-day duplicates are rejected greedily inside `take()`, because only
+   there is the accepted set known. Quota, pool-A and the discovery floor are
+   otherwise untouched.
+   Rejection alone cannot backfill across bands, and `short` is computed before
+   the gate runs (`bands.py:241-247,355-359`), so a day that was full and then
+   shortened by the gate would emit **no short-day warning**. The gate therefore
+   has to report its own suppressions and the shortage it caused.
+6. **Never starve the day.** A rejected candidate is skipped, selection
+   continues; the existing `only N/M items available` warning fires as it does
+   now, and a `topic gate dropped N` warning makes the gate visible. It must
+   never be silent, and it must never be the only explanation for a short day.
+7. **Dry-run first, and shadow-compare.** `freshfeed dup-report --days 30`
+   scores every same-day pair served in that window plus every candidate against
+   the prior 14 days, and prints a histogram and the pairs above 0.4. Because
+   tokenizer v3 also changes affinity scores, band thresholds and generated
+   queries, the gate is shipped dark first: it logs what it *would* have
+   rejected for a few days and the complete selection is compared against the
+   current one. Only then is the threshold written into config and the gate
+   enabled.
 
-### Open questions for review
+### Resolved after review
 
-- Is title cosine the right signal at all, given the tokeniser is the weak link?
-  Alternative: character-trigram Jaccard on the raw title (robust to tokenisation
-  choices, but noisy). Or both, with the gate requiring agreement.
-- Where does the gate run? Before `allocate()` it shrinks band supply and can
-  trigger quota reallocation; after allocation it can only reject within a pass.
-  My proposal: reject during the accept loop (after classification), so quotas
-  and pool-A accounting are unaffected — but this means a rejected candidate
-  cannot be backfilled from another band, which may shorten the day.
+- **Placement** is settled as in 3/5 above: cross-day before `allocate()`,
+  intra-day inside `take()`, with the gate reporting its own shortage.
+- **Signal**: cosine stays primary, character-trigram Jaccard corroborates, and
+  IDF is fitted over the compared set so rare product terms are not invisible.
+
+Still open:
+
 - Should the cross-day window be days-served or items-watched? Days is simpler
   and matches what the page shows.
 
@@ -137,25 +174,47 @@ Score, all terms normalised to 0..1 and combined with fixed weights:
 - subscribers: `min(1, log10(max(subs, 100)) / 7)` — 10M saturates; the curve
   deliberately compresses the top so a 20M channel is not 20× a 1M one;
 - age: `min(1, age_days / 1825)` (five years saturates);
-- cross-links: `min(1, distinct_seeds / 6)`;
-- unknown inputs contribute **0.5 (neutral), never 0** — "we have not looked"
-  must not read as "bad channel".
+- cross-links: `min(1, distinct_seeds / 6)`.
 
-`quality = 0.5·subs + 0.3·age + 0.2·cross` for known values; the owner can change
-the weights in config. Store the inputs, not just the score, so the number can be
-explained on the page later.
+**Unknown is not 0.5.** A known-zero channel scores 0, so a flat 0.5 for unknown
+channels would systematically out-rank known weak ones — the opposite of
+neutral. Two acceptable treatments, both to be recorded: renormalise over the
+terms that are known and store a `coverage` value, or shrink toward the band's
+cohort mean with the amount of shrinkage driven by coverage. Coverage must be
+visible, so a channel whose score rests on one guessed input is not presented as
+if it were measured.
 
-### Where it applies (DECIDED: reorder within a band)
+**What these signals actually are.** Subscribers measure reach, age measures
+tenure, cross-links measure how often the discovery graph points at a channel.
+None of them measure quality, and all three favour the established. This is a
+popularity prior wearing a quality label, and the plan says so wherever the
+number is shown.
 
-Selection still decides *which band and how many*; quality only changes the order
-candidates are offered inside a band, as a blended sort key
-`(quality, recency)`. No candidate that would have been picked can be excluded
-purely by quality — it can only lose a tie for the last slot.
+### Where it applies (needs an owner re-decision)
 
-Open question for review: `bands.take()` round-robins buckets and sorts by
-recency, so "ordering within a band" is really "ordering within a bucket of that
-band". Confirm that a composite recency/quality key actually changes outcomes
-here, or whether quality needs to enter the bucket ordering instead.
+Review found that my earlier claim was wrong: sorting a bucket by
+`(quality, recency)` **changes which candidates fill the slots** whenever supply
+exceeds the budget — it is not a tie-break. A `bands.take()` bucket is consumed
+in recency order, so reordering it chooses a different set.
+
+There are two honest designs, and the owner's earlier "reorder only" decision was
+made against an incorrect description of the first:
+
+- **A. True reorder (membership unchanged).** Select exactly as today, then
+  stable-sort the chosen list by quality for display and for the page. Quality
+  never changes what is served; it only changes reading order. Cheap, provably
+  safe, and almost no effect on the feed.
+- **B. Soft prioritisation (membership changes).** Quality participates in which
+  candidates fill the last slots. This is what most people mean by "weigh the
+  selection", it cannot exclude a channel outright, but it does displace items —
+  and, per the note above, it would push the feed toward large, old, popular
+  channels, which is the *same direction* the owner is complaining about.
+
+**Recommendation:** implement A now, plus a narrow quality guard rather than a
+ranking driver — a channel with a measured, poor score and no cross-links loses
+a slot to any other candidate, and nothing is ever up-ranked for being big. That
+delivers the owner's ask (quality affects the feed) without turning novelty into
+a popularity contest. B stays available behind a config weight that defaults to 0.
 
 ### Cost and safety
 
@@ -206,6 +265,25 @@ personal one, and only with explicit approval. Options 1 and 2 cost nothing, fix
 the cause we actually created (an unpaced burst), and keep the feed working with
 a visible warning instead of a silent quality drop.
 
+### Design, corrected after review
+
+- **Channel language is a prior, never authority.** A verified video answer always
+  wins for that video. A channel prior only fills in when the video has no own
+  answer. If a later verified video contradicts the prior, the prior is
+  invalidated and the channel is marked `mixed` — a video is never rejected
+  because its channel was inferred bilingual.
+- **Only an explicit challenge stops a batch.** `LOGIN_REQUIRED` (or its raw
+  message) — not a timeout, not an empty answer — because treating a transient
+  network blip as a block would throw away the day's verification.
+- **Persist a cooldown.** The block is per-IP and time-based; storing
+  `lang_blocked_until` (rules table) means the next run waits instead of
+  re-triggering, and the page can say why.
+- **This needs an API change, not just a guard.** `lang.detect_meta` collapses
+  every failure to `None` (`lang.py:227-240`) and `_verify_served` returns only a
+  dropped count (`cli.py:343-388`), so neither can distinguish "blocked" from
+  "no answer". Both need a typed result before the rest of this is possible.
+- **Degraded state is visible once.** A single page warning, not one per item.
+
 **Proposal:** implement 1 + 2 now; put 3 behind an owner decision with the risk
 stated; do not pursue 4 or 5.
 
@@ -214,24 +292,34 @@ stated; do not pursue 4 or 5.
 ## 5. Order of work
 
 1. Page changes (isolated, testable, no engine risk).
-2. `dup-report` dry run + tokenizer v3 (data before thresholds).
-3. Duplicate gate in the accept loop, with warnings.
-4. Lookup pacing + channel-level language memory + degraded-state warning.
-5. Quality weight: migration, cached fetch, blended ordering.
-6. Update README, DECISIONS, BACKLOG, and run the full suite + `verify` after
+2. Typed `detect_meta` result + degraded signalling (small, and everything in §4
+   depends on it).
+3. `dup-report` dry run, tokenizer v3, shadow comparison of complete selections.
+4. Duplicate gate: cross-day filter before `allocate()`, intra-day inside
+   `take()`, with suppression and shortage warnings.
+5. Lookup pacing, per-day cap, per-channel prior, persisted cooldown.
+6. Quality weight: migration, cached fetch, display reorder (design A) and the
+   narrow guard; `w = 0` default for design B.
+7. Update README, DECISIONS, BACKLOG, and run the full suite + `verify` after
    each step.
 
 ## 6. Test plan (minimum)
 
-- Page: thumbnail link present and escaped; autoplay href on all three anchors;
-  clean URL still in `data-url`; no-JS page unchanged in behaviour.
-- Tokenizer v3: the Pop!_OS pair must exceed the threshold; the
-  Turducken/Claude pair must stay below it; version tokens retained.
-- Gate: intra-day duplicate rejected; cross-day duplicate rejected; unrelated
-  pair accepted; day-shortening produces the warning; suppression count matches.
-- Language: first `LOGIN_REQUIRED` stops the batch; nothing is cached on
-  failure; channel-level value applies to a second video; degraded warning
-  appears once, not per item.
-- Quality: unknown inputs give neutral 0.5; cached value reused with no network
-  call; budget exhaustion leaves the run successful; ordering changes only among
-  equal-recency candidates.
+Tests that would catch a real regression, not a string check:
+
+- Page: `Enter` opens the same autoplay href as the mouse; all three anchors
+  carry it; `data-url` stays clean; the no-JS page is still a list of links.
+- Tokenizer v3: the Pop!_OS same-release pair must score above the unrelated
+  Turducken/Claude pair — the *ordering* of the two pairs is the assertion, not
+  a magic number.
+- Gate: a day that had full supply and is shortened by the gate still reports
+  short; the discovery floor and pool-A backfill still fill; running the same
+  day twice (top-up) does not re-admit a rejected duplicate; cross-day
+  suppression does not consume a slot silently.
+- Language: `LOGIN_REQUIRED` stops the batch and sets a cooldown; a timeout does
+  not; nothing is cached on failure; a contradicting video invalidates the
+  channel prior and marks it mixed; the degraded warning appears once.
+- Quality: a channel with no data is not treated as better or worse than a
+  measured channel (`coverage` recorded); a cached value makes no network call;
+  budget exhaustion leaves the run successful; design A never changes the chosen
+  set.
