@@ -160,6 +160,29 @@ probability), and the channel's **imported Takeout history** — labelled as imp
 because the feed no longer tracks live watches. Durations come free: the language check
 already calls yt-dlp once per video, and the same call now prints `%(duration)s`.
 
+### Channel quality
+
+Each served channel carries a quality score built from what can actually be
+measured:
+
+| input | source | caveat |
+|---|---|---|
+| subscribers | the channel page (innertube), one cached request per channel | reach, not quality |
+| channel age | oldest video we have stored for the channel | a **lower bound**; YouTube no longer returns the join date |
+| cross-links | distinct discovery seeds that surfaced the channel (`related:<seed>`) | local SQL |
+
+Design A, decided by the owner: the score **orders the page** (better-measured
+first, newest as the tie-break) and a channel **measured** as poor loses the last
+slot to any other candidate — but is still served when nothing else can fill it.
+It never boosts a channel for being large, and an unmeasured channel is neither
+praised nor punished: unknown inputs are left out of the mean and the result
+carries a `coverage` value, so a score resting on one input is not used to judge
+a channel.
+
+`quality.max_lookups` bounds the extra requests per run; a block or an exhausted
+daily budget leaves channels unmeasured and the run still succeeds. The raw
+inputs are stored next to the score so the number can be explained later.
+
 ### Timer
 
 ```fish

@@ -67,6 +67,25 @@ class FiltersConfig:
 
 
 @dataclass
+class QualityConfig:
+    """Channel-quality weighting (design A: display order + a poor-channel guard).
+
+    ``poor_below`` only applies to a channel whose score rests on at least
+    ``poor_min_coverage`` of the available weight, so a single guessed input can
+    never cost a channel a slot.
+    """
+
+    enabled: bool = True
+    poor_below: float = 0.25
+    poor_min_coverage: float = 0.5
+    refresh_days: int = 90
+    max_lookups: int = 20
+    subs_weight: float = 0.6
+    age_weight: float = 0.2
+    cross_weight: float = 0.2
+
+
+@dataclass
 class TelemetryConfig:
     enabled: bool = True
     sample_ms: int = 1000
@@ -105,6 +124,7 @@ class Config:
     expand: ExpandConfig = field(default_factory=ExpandConfig)
     telemetry: TelemetryConfig = field(default_factory=TelemetryConfig)
     filters: FiltersConfig = field(default_factory=FiltersConfig)
+    quality: QualityConfig = field(default_factory=QualityConfig)
 
     def path(self, value: str) -> Path:
         return Path(os.path.expanduser(value))
@@ -139,6 +159,20 @@ fetch_timeout = 15
 # throttle then breaks playback in FreeTube. Repeated runs on the same day stop
 # fetching once this is spent.
 daily_budget = 250
+
+[quality]
+# Channel quality. Subscribers come from the channel page (one cached request
+# per channel), channel age is a lower bound from the oldest video we have, and
+# cross-links count how many seeds surfaced the channel. It orders the page and
+# can cost a measured-poor channel the last slot; it never boosts a big channel.
+enabled = true
+poor_below = 0.25
+poor_min_coverage = 0.5
+refresh_days = 90
+max_lookups = 20
+subs_weight = 0.6
+age_weight = 0.2
+cross_weight = 0.2
 
 [api]
 enabled = false
@@ -232,6 +266,7 @@ def load(path: str | None = None) -> Config:
     expand_raw = raw.get("expand", {})
     telemetry_raw = raw.get("telemetry", {})
     filters_raw = raw.get("filters", {})
+    quality_raw = raw.get("quality", {})
 
     buckets = [
         Bucket(name=b.get("name", "untitled"), query=b.get("query", ""))
@@ -306,6 +341,16 @@ def load(path: str | None = None) -> Config:
             languages=[str(x).lower() for x in filters_raw.get("languages", [])],
             verify_with_ytdlp=bool(filters_raw.get("verify_with_ytdlp", True)),
             ytdlp_timeout=int(filters_raw.get("ytdlp_timeout", 30)),
+        ),
+        quality=QualityConfig(
+            enabled=bool(quality_raw.get("enabled", True)),
+            poor_below=float(quality_raw.get("poor_below", 0.25)),
+            poor_min_coverage=float(quality_raw.get("poor_min_coverage", 0.5)),
+            refresh_days=int(quality_raw.get("refresh_days", 90)),
+            max_lookups=int(quality_raw.get("max_lookups", 20)),
+            subs_weight=float(quality_raw.get("subs_weight", 0.6)),
+            age_weight=float(quality_raw.get("age_weight", 0.2)),
+            cross_weight=float(quality_raw.get("cross_weight", 0.2)),
         ),
     )
     return cfg

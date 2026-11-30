@@ -29,6 +29,8 @@ class Pick:
     lang: str | None = None
     channel_watch_count: int | None = None
     channel_last_watched_at: str | None = None
+    # Channel quality, display-only (design A). None = not measured.
+    quality: float | None = None
 
 
 @dataclass
@@ -214,7 +216,8 @@ def picks_for_day(conn: sqlite3.Connection, day: str, languages=None) -> list[Pi
                v.band, v.source, v.affinity, v.duration_s,
                l.code AS lang,
                c.watch_count AS channel_watch_count,
-               c.last_watched_at AS channel_last_watched_at
+               c.last_watched_at AS channel_last_watched_at,
+               c.quality AS channel_quality
           FROM videos v
           LEFT JOIN channels c ON c.channel_id = v.channel_id
           LEFT JOIN video_lang l ON l.video_id = v.video_id
@@ -227,23 +230,39 @@ def picks_for_day(conn: sqlite3.Connection, day: str, languages=None) -> list[Pi
         rows = [
             r for r in rows if allowed_row(conn, r["video_id"], r["title"], languages)
         ]
-    return [
-        Pick(
-            video_id=r["video_id"],
-            channel_id=r["channel_id"],
-            channel_name=r["channel_name"],
-            title=r["title"],
-            published_at=r["published_at"],
-            views=r["views"],
-            bucket=r["bucket"],
-            pool=r["pool"],
-            band=r["band"],
-            source=r["source"],
-            affinity=r["affinity"],
-            duration_s=r["duration_s"],
-            lang=(r["lang"] or None),
-            channel_watch_count=r["channel_watch_count"],
-            channel_last_watched_at=r["channel_last_watched_at"],
-        )
-        for r in rows
-    ]
+    return order_for_display(
+        [
+            Pick(
+                video_id=r["video_id"],
+                channel_id=r["channel_id"],
+                channel_name=r["channel_name"],
+                title=r["title"],
+                published_at=r["published_at"],
+                views=r["views"],
+                bucket=r["bucket"],
+                pool=r["pool"],
+                band=r["band"],
+                source=r["source"],
+                affinity=r["affinity"],
+                duration_s=r["duration_s"],
+                lang=(r["lang"] or None),
+                channel_watch_count=r["channel_watch_count"],
+                channel_last_watched_at=r["channel_last_watched_at"],
+                quality=r["channel_quality"],
+            )
+            for r in rows
+        ]
+    )
+
+
+def order_for_display(items: list[Pick]) -> list[Pick]:
+    """Apply the quality display order (design A): better-measured channels first.
+
+    Selection has already happened, so this changes only the order the page
+    shows. Newest-first is the tie-break, and unmeasured channels sort last
+    rather than being treated as bad.
+    """
+    items = sorted(items, key=lambda p: p.published_at or "", reverse=True)
+    if any(p.quality is not None for p in items):
+        items.sort(key=lambda p: (p.quality is None, -(p.quality or 0.0)))
+    return items

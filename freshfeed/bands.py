@@ -40,6 +40,9 @@ class Candidate:
     last_watched_at: str | None
     band: str = ""
     pool: str = "B"
+    # Channel quality (design A). None means "not measured", never "bad".
+    quality: float | None = None
+    coverage: float = 0.0
 
     @property
     def rank_key(self) -> str:
@@ -151,6 +154,20 @@ def _dt(value: str | None) -> datetime | None:
         return None
 
 
+def _measured_poor(r: Candidate, cfg: Config) -> bool:
+    """True only for a channel measured as poor with enough coverage to say so.
+
+    An unmeasured channel, or one whose score rests on a single weight, is never
+    treated as poor — that is what stops the guard from punishing unknowns.
+    """
+    qc = cfg.quality
+    if r.quality is None:
+        return False
+    if r.coverage < qc.poor_min_coverage:
+        return False
+    return r.quality < qc.poor_below
+
+
 def candidates(
     conn: sqlite3.Connection, cfg: Config, now: datetime, day: str
 ) -> list[Candidate]:
@@ -164,7 +181,8 @@ def candidates(
         """
         SELECT v.video_id, v.channel_id, v.title, v.published_at, v.views,
                v.bucket, v.bucket_kind, v.source, v.first_seen, v.affinity,
-               c.name AS channel_name, c.last_watched_at
+               c.name AS channel_name, c.last_watched_at,
+               c.quality AS channel_quality, c.coverage AS channel_coverage
           FROM videos v
           LEFT JOIN channels c ON c.channel_id = v.channel_id
          WHERE v.served_on IS NULL
@@ -197,6 +215,8 @@ def candidates(
                 source=r["source"],
                 affinity=r["affinity"],
                 last_watched_at=r["last_watched_at"],
+                quality=r["channel_quality"],
+                coverage=r["channel_coverage"] or 0.0,
             )
         )
     return out
@@ -286,6 +306,23 @@ def select(
             pool_a_used += 1
 
     def take(rows_: list[Candidate], budget: int, only_pool_a: bool = False) -> int:
+        """Fill from ``rows_``, deferring measured-poor channels to a second pass.
+
+        Design A: quality must not exclude a channel that nothing else can
+        replace. A poor channel therefore loses a slot to any other candidate,
+        but is still admitted when the band would otherwise stay short.
+        """
+        taken = _take(rows_, budget, only_pool_a, allow_poor=False)
+        if taken < budget:
+            taken += _take(rows_, budget - taken, only_pool_a, allow_poor=True)
+        return taken
+
+    def _take(
+        rows_: list[Candidate],
+        budget: int,
+        only_pool_a: bool,
+        allow_poor: bool,
+    ) -> int:
         taken = 0
         by_bucket: dict[str, list[Candidate]] = {}
         for r in sorted(rows_, key=lambda r: r.rank_key, reverse=True):
@@ -308,6 +345,8 @@ def select(
                     if used[r.band] >= quota[r.band]:
                         continue
                     if only_pool_a and r.pool != "A":
+                        continue
+                    if not allow_poor and _measured_poor(r, cfg):
                         continue
                     if r.bucket and bucket_window.get(r.bucket, 0) >= cap:
                         continue

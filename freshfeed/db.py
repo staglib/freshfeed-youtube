@@ -149,8 +149,18 @@ def _migrate(conn: sqlite3.Connection) -> None:
         if name not in vcols:
             conn.execute(f"ALTER TABLE videos ADD COLUMN {name} {decl}")
     ccols = {row["name"] for row in conn.execute("PRAGMA table_info(channels)")}
-    if "subscribed" not in ccols:
-        conn.execute("ALTER TABLE channels ADD COLUMN subscribed INTEGER DEFAULT 0")
+    for name, decl in (
+        ("subscribed", "INTEGER DEFAULT 0"),
+        ("subscribers", "INTEGER"),
+        ("quality", "REAL"),
+        ("coverage", "REAL"),
+        ("cross_links", "INTEGER"),
+        ("age_days", "INTEGER"),
+        ("age_source", "TEXT"),
+        ("quality_at", "TEXT"),
+    ):
+        if name not in ccols:
+            conn.execute(f"ALTER TABLE channels ADD COLUMN {name} {decl}")
     wcols = {row["name"] for row in conn.execute("PRAGMA table_info(watched)")}
     if "title" not in wcols:
         conn.execute("ALTER TABLE watched ADD COLUMN title TEXT")
@@ -465,4 +475,40 @@ def set_video_duration(
         return
     conn.execute(
         "UPDATE videos SET duration_s = ? WHERE video_id = ?", (int(seconds), video_id)
+    )
+
+
+def set_channel_quality(
+    conn: sqlite3.Connection,
+    channel_id: str,
+    *,
+    subscribers: int | None,
+    quality: float | None,
+    coverage: float,
+    cross_links: int | None,
+    age_days: int | None,
+    age_source: str,
+    at: str,
+) -> None:
+    """Store a channel's quality inputs and the score derived from them.
+
+    The inputs are kept, not just the score, so the number can be explained
+    later. A NULL ``quality`` means "not measured", which is deliberately
+    different from a measured zero.
+    """
+    conn.execute(
+        """UPDATE channels
+              SET subscribers = ?, quality = ?, coverage = ?, cross_links = ?,
+                  age_days = ?, age_source = ?, quality_at = ?
+            WHERE channel_id = ?""",
+        (
+            subscribers,
+            quality,
+            coverage,
+            cross_links,
+            age_days,
+            age_source,
+            at,
+            channel_id,
+        ),
     )

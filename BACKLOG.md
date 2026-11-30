@@ -81,11 +81,14 @@ excluded.
 
 **Corrected after the HungerG review:** sorting a bucket by quality is *not*
 reorder-only — it changes which candidates fill the last slots. So the decision
-needs restating, and `PHASE-3-PLAN.md` §3 now offers A (true display reorder,
-membership unchanged) and B (soft prioritisation, membership changes and pushes
-the feed toward big old channels). Recommendation is A plus a narrow "measured
-and poor, so it loses a slot" guard, with B behind a default-zero weight.
-**Owner decision outstanding.**
+needed restating, and `PHASE-3-PLAN.md` §3 offered A (true display reorder) and B
+(soft prioritisation, which pushes the feed toward big old channels).
+
+**SHIPPED 2026-11-30 — owner chose A.** `freshfeed/quality.py` + a `[quality]`
+config section: display order plus a narrow "measured poor, measured enough, so
+it loses the last slot" guard. Unknown inputs are excluded rather than scored
+0.5, and coverage gates the guard so a channel with one weak input is never
+judged. B remains available as a future config weight, defaulting to off.
 
 ## Phase 3 — knobs in a UI
 

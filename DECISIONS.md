@@ -501,3 +501,39 @@ Reviewer conditions implemented:
 Tests: `tests/test_render.py` (12) covers the no-JS baseline, escaping, duration/runtime,
 language chip, imported-history label, grid hooks and JSON fields; `test_langcheck` adds
 `detect_meta` parsing and duration storage. 185 tests green, `verify` green.
+
+## 2026-11-30 — Channel quality (design A) and the page autoplay links
+
+Owner chose **A**: quality changes the order the page shows and can cost a
+channel the last slot; it never decides membership on its own.
+
+- **Measured inputs only.** Subscribers from the channel page (the same innertube
+  client discovery already uses, one cached request per channel); channel age as
+  a *lower bound* from the oldest stored video, labelled `approx_oldest_upload`
+  because YouTube no longer returns the join date to this client (checked
+  2026-11-30); cross-links from `videos.bucket = 'related:<seed>'`, which is
+  local SQL. Stored per channel with the raw inputs, the score and a `coverage`
+  value, so the number can be explained later.
+- **Unknown is excluded, not scored 0.5.** The review showed a flat midpoint
+  would let an unmeasured channel out-rank a channel measured and found weak. The
+  score is a weighted mean over the inputs that are known; coverage is the weight
+  they carry.
+- **The guard needs coverage.** A channel is "poor" only below
+  `quality.poor_below` *and* with at least `quality.poor_min_coverage` of the
+  weight known. Unmeasured channels are never poor, and the guard never starves a
+  band: `take()` runs a second pass that admits poor channels once everything
+  else is exhausted.
+- **What it is not.** Subscribers measure reach, age measures tenure, cross-links
+  measure exposure. All three favour the established, so nothing is ever boosted
+  for being big; the score orders and, at the margin, demotes.
+- **Budget.** `quality.max_lookups` per run, charged to the shared daily budget
+  and skipped under `--no-fetch`. Channels already on today's page are measured
+  first, since that is where the display order shows.
+- **Page.** Thumbnail is now a link and all three anchors (thumbnail, title,
+  "watch") use `watch?v=…&autoplay=1`; the clean `youtu.be` URL stays in
+  `data-url` so copy-link, the `.m3u` and Haruna are unchanged. Keyboard Enter now
+  opens the item's anchor instead of `data-url`, which had been silently
+  bypassing autoplay.
+
+Tests: `tests/test_quality.py` (17) covers parsing, header isolation, score and
+coverage, caching, failure, the on-page priority and both sides of the guard.

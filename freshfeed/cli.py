@@ -25,6 +25,7 @@ from . import (
     freetube,
     lang,
     queries,
+    quality,
     render,
     report,
     rss,
@@ -534,6 +535,20 @@ def cmd_run(args: argparse.Namespace) -> int:
             )
 
     conn.commit()
+
+    # Channel quality (design A). Cache-only when fetching is disabled: a
+    # --no-fetch run must not spend network requests. A block or an exhausted
+    # budget leaves channels unmeasured, which is neutral, never an error.
+    if cfg.quality.enabled and not args.no_fetch:
+        q_limiter = discover.YoutubeLimiter(
+            request_delay=cfg.discover.request_delay,
+            request_jitter=cfg.discover.request_jitter,
+            request_budget=cfg.quality.max_lookups,
+            daily=daily,
+        )
+        q_stats = quality.refresh(conn, cfg, limiter=q_limiter, now=now, day=today)
+        if q_stats["measured"]:
+            print(f"quality    {q_stats['measured']} channel(s) measured")
 
     sel = None
     want_verify = bool(cfg.filters.languages) and cfg.filters.verify_with_ytdlp
