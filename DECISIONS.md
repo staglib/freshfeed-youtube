@@ -537,3 +537,26 @@ channel the last slot; it never decides membership on its own.
 
 Tests: `tests/test_quality.py` (17) covers parsing, header isolation, score and
 coverage, caching, failure, the on-page priority and both sides of the guard.
+
+### Follow-up the same evening: the block detector was too greedy
+
+While seeding quality, the first live batch stopped after 6 of 20 lookups, and
+the next batch stopped on its first request. Two things came out of it:
+
+- `discover._is_blocked_body` treated the **word** "blocked" anywhere in a
+  response as a block page. A channel page or description can legitimately
+  contain it, and one false positive marks the whole source blocked for the run.
+  It now requires a real block-page phrase, or "blocked" together with "try
+  again".
+- `quality.refresh` went through `YoutubeLimiter.call`, whose 3 retries with
+  5/15/45 s backoff cost over a minute on the first refusal. Quality is the
+  lowest-priority caller: it now paces itself, spends the shared daily budget,
+  and **stops at the first failure**. An unmeasured channel is neutral, so
+  stopping early costs nothing.
+- `quality.max_lookups` default lowered 20 → 10. The IP is throttled after
+  roughly 30 requests in a day, so a smaller batch that succeeds is worth more
+  than a large one that trips the wall.
+
+After the change: the IP was still throttled, the refresh stopped in under a
+second with one skip, and the day's page still rendered correctly (6 of 50
+channels measured, display order applied, no console errors).

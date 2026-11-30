@@ -21,8 +21,10 @@ from __future__ import annotations
 
 import json
 import math
+import random
 import re
 import sqlite3
+import time
 from datetime import datetime, timedelta, timezone
 
 from . import db
@@ -260,9 +262,13 @@ def refresh(
 ) -> dict[str, int]:
     """Fill in quality for as many stale channels as the budget allows.
 
-    A blocked limiter or an exhausted budget leaves the channel unmeasured (and
-    therefore neutral); it never fails the run. ``fetch`` is injectable for
-    tests.
+    Quality is the lowest-priority caller of YouTube: it paces itself, spends the
+    shared daily budget, and **stops at the first failure**. One 403 means the IP
+    is being throttled, and grinding through the rest with three retries and
+    5/15/45 s backoff each only deepens the block. Unmeasured channels are
+    neutral, so stopping early costs nothing.
+
+    ``fetch`` is injectable for tests.
     """
     qc = cfg.quality
     stats = {"looked_up": 0, "measured": 0, "skipped": 0}
@@ -270,24 +276,27 @@ def refresh(
         return stats
     now = now or datetime.now(timezone.utc)
     fetch = fetch or (lambda cid: fetch_subscribers(cid, cfg.fetch_timeout))
+    daily = getattr(limiter, "daily", None)
+    delay = getattr(limiter, "request_delay", 1.5)
+    jitter = getattr(limiter, "request_jitter", 0.0)
+    budget = getattr(limiter, "budget", qc.max_lookups)
 
     for channel_id in pending(conn, qc, now, day=day):
-        if limiter is not None and (limiter.blocked or limiter.used >= limiter.budget):
+        if getattr(limiter, "blocked", False) or stats["looked_up"] >= budget:
             stats["skipped"] += 1
             continue
-        subs: int | None = None
+        if daily is not None and not daily.spend():
+            stats["skipped"] += 1
+            continue
         if limiter is not None:
-            try:
-                subs = limiter.call("quality", lambda cid=channel_id: fetch(cid))
-            except Exception:  # blocked / budget / network: leave it unmeasured
-                stats["skipped"] += 1
-                continue
-        else:
-            try:
-                subs = fetch(channel_id)
-            except Exception:
-                stats["skipped"] += 1
-                continue
+            time.sleep(delay + random.uniform(0, jitter))
+        try:
+            subs = fetch(channel_id)
+        except Exception:  # blocked / throttled / network: stop the whole refresh
+            stats["skipped"] += 1
+            if limiter is not None:
+                limiter.blocked = True
+            break
         stats["looked_up"] += 1
         age, age_source = age_days(conn, channel_id, now)
         cross = cross_links(conn, channel_id)

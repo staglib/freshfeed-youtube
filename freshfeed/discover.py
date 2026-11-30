@@ -250,8 +250,19 @@ class _BlockedResponse(Exception):
 
 
 def _is_blocked_body(raw: str) -> bool:
+    """True only for YouTube's block page, not for the word "blocked" anywhere.
+
+    A channel page or a video description can legitimately contain "blocked"
+    (titles, country restrictions, a channel called "Blocked"), and treating
+    that as a block stops the whole source for the run. The check therefore
+    requires a block-page phrase, or "blocked" together with "try again".
+    """
     low = raw.lower()
-    return "blocked" in low or "unavailable, try again" in low
+    if "your access to youtube was blocked" in low:
+        return True
+    if "unavailable, try again" in low:
+        return True
+    return "blocked" in low and "try again" in low
 
 
 class YoutubeLimiter:
