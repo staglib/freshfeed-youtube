@@ -6,22 +6,19 @@ why it matters, and what must be true before it starts.
 ## Phase 3 — owner requests (2026-11-30)
 
 Captured after the first real 50-item day. These outrank the knobs plan below.
+Working plan and open questions: `PHASE-3-PLAN.md`.
 
-### A. Page: group by channel, thumbnail click, autoplay
+### A. Page: thumbnail click, autoplay (grouping CANCELLED)
 
-- **Group by channel** as a third view (list / grid / by channel) with a count on
-  each channel heading. Today it renders 50 groups of one: selection enforces one
-  video per channel per day (`bands.admissible`), so either raise
-  `general.max_per_channel` or accept that grouping only matters when several
-  channels are the exception. Decide the knob before building the view.
+- **Group by channel — CANCELLED (owner, 2026-11-30).** Selection enforces one
+  video per channel per day (`bands.admissible`), so the view would have been 50
+  headings with one item each. Not worth building.
 - **Thumbnail is a link.** `.thumb` is currently a bare `div`; wrap it in the same
   anchor as the title.
-- **Autoplay on click.** Point the anchors at `watch?v=…&autoplay=1` so one click
-  starts playback instead of landing paused. Keep the clean URL in `data-url` so
-  copy-link, the `.m3u` and the Haruna path stay canonical. A click is user
-  activation, so the browser should allow it; YouTube can still refuse (its own
-  autoplay setting, or a stalled handoff). Must be tested on a real click in the
-  in-app browser, and the page must be correct if it does not autoplay.
+- **Autoplay on click, all three links** (thumbnail, title, "watch"; DECIDED).
+  Anchors point at `watch?v=…&autoplay=1` so one click starts playback instead of
+  landing paused. Keep the clean URL in `data-url` so copy-link, the `.m3u` and
+  the Haruna path stay canonical.
 
 ### B. Suppress near-duplicates and same-subject items
 
@@ -51,8 +48,11 @@ and the IDF table (no new network calls):
 3. both threshold and window are config knobs; count suppressions and surface
    them as a warning so an over-aggressive gate is visible, not silent.
 
-What must be true first: a baseline of the current feed scored with the gate in
-dry-run, so the threshold is chosen from data rather than guessed.
+**Dry-run first (DECIDED).** And the first dry run already shows the current
+tokeniser is not good enough: it drops every digit, so "Pop!_OS 26.04" loses the
+version and the two same-release videos score below an unrelated how-to pair.
+Tokenizer v3 + calibration is part of this item — see `PHASE-3-PLAN.md` §2 for the
+measured pairs.
 
 ### C. Channel quality weight
 
@@ -75,8 +75,9 @@ channel is down-weighted, never banned. Must be deterministic, cached,
 budget-aware (inside `collect.daily_budget`) and must not change `verify`.
 
 Open question to settle before coding: quality should modulate *ranking*, but the
-day's allocation is quota-driven. Decide whether it reorders within a band
-(cheap, safe) or also feeds `allocate()` (bigger change).
+day's allocation is quota-driven. **Decided 2026-11-30: reorder within a band
+only**, not the allocation ledger — a weak channel loses a tie, it is never
+excluded.
 
 ## Phase 3 — knobs in a UI
 
@@ -164,13 +165,18 @@ allocated, which is the point of the whole project.
 - **Publish `watchlog`** as a standalone MIT sidecar, same section.
 - **Per-bucket minimums** (at least one item from every query family per day).
 - **Language verification depends on yt-dlp, which is IP-blocked.** On 2026-11-30,
-  after roughly 50 lookups, the existing `%(language)s|%(duration)s` call started
-  failing with "Sign in to confirm you're not a bot" (the daily run's rows were
-  already cached, so the served page is unaffected). Degradation is safe —
-  `_verify_served` caches nothing and the strict title heuristic decides — but new
-  videos then get the weaker check. Fix: read `defaultAudioLanguage` / `audioTracks`
-  and the length from the innertube `player` endpoint, which the discovery client
-  reaches without a block today, and keep yt-dlp as the fallback.
+  after roughly 50 unpaced lookups, the existing `%(language)s|%(duration)s` call
+  started returning "Sign in to confirm you're not a bot". Checked: every player
+  client fails (`default`, `tv_simply`, `tv`, `ios`, `mweb`, `web_embedded`,
+  `android_vr`), the watch page HTML itself is `LOGIN_REQUIRED`, and innertube
+  `player` is `LOGIN_REQUIRED` for WEB/IOS/MWEB — so it is an IP block, not a
+  client or version problem. `search`/`browse` still work. Degradation is safe
+  (`_verify_served` caches nothing, the strict title heuristic decides) but new
+  videos get the weaker check. Plan (`PHASE-3-PLAN.md` §4): pace the lookups, cap
+  them per day, stop the batch on the first challenge, cache language **per
+  channel**, and show a "verification degraded" warning. Cookies from a dedicated
+  throwaway account are the only thing that reliably clears it, and that is an
+  owner decision, not a default.
 - **Phone/TV delivery.**
 
 ## FreeTube playback: root cause and resolution (closed 2026-11-30)
