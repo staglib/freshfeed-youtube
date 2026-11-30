@@ -16,6 +16,7 @@ from datetime import datetime, timedelta, timezone
 
 from .config import BandsConfig, Config
 from .corpus import Thresholds, thresholds
+from . import dup
 from .select import Pick, allowed_row as _allowed_row, mark_served as _mark_served
 
 BANDS = ("depth", "adjacent", "novel")
@@ -257,6 +258,33 @@ def select(
         r.band = classify(r.affinity or 0.0, r.bucket_kind, thr, bands.novel_enabled)
         r.pool = "A" if is_pool_a(r) else "B"
 
+    # Duplicate handling. Thresholds were fitted above, before any filtering, so
+    # the band distribution does not shift because of the gate.
+    dup_stats = {"cross_day": 0, "duplicate": 0, "theme": 0}
+    guard = None
+    if (cfg.dup.enabled or cfg.dup.dark) and rows:
+        window = (now - timedelta(days=cfg.dup.lookback_days)).strftime("%Y-%m-%d")
+        served_titles = [
+            row["title"]
+            for row in conn.execute(
+                "SELECT title FROM videos WHERE served_on IS NOT NULL AND served_on >= ?",
+                (window,),
+            )
+        ]
+        rules = dup.Rules(
+            cosine=cfg.dup.cosine,
+            trigram=cfg.dup.trigram,
+            theme_cap=cfg.dup.theme_cap,
+        ).scaled(len(rows) + len(served_titles))
+        dup_index = dup.Index([r.title for r in rows] + served_titles)
+        hits = dup.cross_day(
+            served_titles, [r.title for r in rows], rules, index=dup_index
+        )
+        dup_stats["cross_day"] = sum(1 for hit in hits if hit)
+        if cfg.dup.enabled:
+            rows = [r for r, hit in zip(rows, hits) if hit is None]
+        guard = dup.Guard(dup_index, rules)
+
     supply = Counter(r.band for r in rows)
     q, short = allocate(
         T,
@@ -304,6 +332,8 @@ def select(
         affinities[r.video_id] = r.affinity or 0.0
         if r.pool == "A":
             pool_a_used += 1
+        if guard is not None:
+            guard.add(r.title)
 
     def take(rows_: list[Candidate], budget: int, only_pool_a: bool = False) -> int:
         """Fill from ``rows_``, deferring measured-poor channels to a second pass.
@@ -350,6 +380,12 @@ def select(
                         continue
                     if r.bucket and bucket_window.get(r.bucket, 0) >= cap:
                         continue
+                    if guard is not None:
+                        reason = guard.check(r.title)
+                        if reason is not None:
+                            dup_stats[reason.split(":", 1)[0]] += 1
+                            if cfg.dup.enabled:
+                                continue
                     accept(r)
                     bucket_window[r.bucket] = bucket_window.get(r.bucket, 0) + 1
                     taken += 1
@@ -404,6 +440,20 @@ def select(
         warnings.append(
             f"pool A short: {pool_a_used}/{P} slots filled "
             f"({pool_a_available} available)"
+        )
+
+    dup_total = sum(dup_stats.values())
+    if dup_total and cfg.dup.enabled:
+        warnings.append(
+            "topic gate dropped "
+            f"{dup_stats['duplicate']} duplicate(s), {dup_stats['theme']} over the "
+            f"theme cap and {dup_stats['cross_day']} repeat(s) of recent days"
+        )
+    elif dup_total:
+        warnings.append(
+            "topic gate (dry run) would drop "
+            f"{dup_stats['duplicate']} duplicate(s), {dup_stats['theme']} over the "
+            f"theme cap and {dup_stats['cross_day']} repeat(s) of recent days"
         )
 
     return BandSelection(

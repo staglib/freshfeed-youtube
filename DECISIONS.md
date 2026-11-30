@@ -560,3 +560,45 @@ the next batch stopped on its first request. Two things came out of it:
 After the change: the IP was still throttled, the refresh stopped in under a
 second with one skip, and the day's page still rendered correctly (6 of 50
 channels measured, display order applied, no console errors).
+
+## 2026-11-30 — Duplicate / same-subject suppression (ships dark)
+
+Owner complaint: "too similar to others I've seen" and "the exact topic covered by
+another youtuber". Both are real on the 2026-11-30 feed (50 items, 50 distinct
+channels), so this is not a channel problem and `max_per_channel` cannot help.
+
+**Measured first.** On the live pool (~9,000 candidates) a plain cosine gate is
+unusable: real duplicates score 0.2–0.34 while unrelated pairs reach 0.15 on
+character trigrams alone. The signal that separates them is a *shared name*.
+
+Three designs were tried and two failed on real data:
+
+1. tokeniser + cosine alone — the two Pop!_OS 26.04 videos scored **below** an
+   unrelated how-to pair, because the old tokeniser dropped digits;
+2. "any rare shared token" — "everything", "know" and "closer look" are rare in a
+   small pool, so "Float Card Review … What You Need to Know" was paired with
+   "Pop!_OS … Everything You Need To Know";
+3. **shipped shape**: a duplicate needs a shared *named* token (proper noun or a
+   token with a digit), plus cosine and trigram corroboration; a *theme* needs two
+   shared content tokens that appear in at least `theme_df_min` titles, so a
+   phrase two titles happen to share cannot cluster them.
+
+Consequences differ by kind, because they mean different things:
+
+- **duplicate** — the same named subject from another channel. One a day.
+- **theme** — the third cooking/restoration/Linux video. `theme_cap` per day,
+  default 2.
+
+`df` cut-offs scale with the pool (0.1% for a name, 1% for a theme) so they do not
+drift as the candidate pool grows. Cross-day suppression is duplicate-only: the
+theme quota is a per-day budget, and yesterday's cooking video must not block
+today's.
+
+**Ships dark.** `[dup] enabled = false` measures and reports ("topic gate (dry
+run) would drop N duplicate(s), M over the theme cap, K repeat(s) of recent
+days") but refuses nothing. `freshfeed dup-report --days 30` prints the pairs for
+judgment. The residual false positives are visible in that report (e.g. "Company
+of Heroes 3" vs "Heroes 3"), which is why the threshold is the owner's call.
+
+The gate is separate from `corpus.tokenize` on purpose: changing the corpus
+tokeniser would move affinity, band thresholds and generated queries at once.

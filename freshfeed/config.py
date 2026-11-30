@@ -67,6 +67,23 @@ class FiltersConfig:
 
 
 @dataclass
+class DupConfig:
+    """Near-duplicate / same-theme suppression.
+
+    ``enabled = False`` is deliberate: the gate ships dark. It still measures
+    what it would have dropped and reports it as a warning, so the thresholds can
+    be judged against a real day before anything is refused.
+    """
+
+    enabled: bool = False
+    dark: bool = True
+    lookback_days: int = 14
+    cosine: float = 0.18
+    trigram: float = 0.12
+    theme_cap: int = 2
+
+
+@dataclass
 class QualityConfig:
     """Channel-quality weighting (design A: display order + a poor-channel guard).
 
@@ -125,6 +142,7 @@ class Config:
     telemetry: TelemetryConfig = field(default_factory=TelemetryConfig)
     filters: FiltersConfig = field(default_factory=FiltersConfig)
     quality: QualityConfig = field(default_factory=QualityConfig)
+    dup: DupConfig = field(default_factory=DupConfig)
 
     def path(self, value: str) -> Path:
         return Path(os.path.expanduser(value))
@@ -159,6 +177,16 @@ fetch_timeout = 15
 # throttle then breaks playback in FreeTube. Repeated runs on the same day stop
 # fetching once this is spent.
 daily_budget = 250
+
+[dup]
+# Near-duplicate / same-theme suppression. Ships DARK: enabled = false measures
+# what it would drop and reports it, but refuses nothing. Run `freshfeed
+# dup-report` to see the pairs, then set enabled = true to enforce.
+enabled = false
+lookback_days = 14
+cosine = 0.18
+trigram = 0.12
+theme_cap = 2
 
 [quality]
 # Channel quality. Subscribers come from the channel page (one cached request
@@ -267,6 +295,7 @@ def load(path: str | None = None) -> Config:
     telemetry_raw = raw.get("telemetry", {})
     filters_raw = raw.get("filters", {})
     quality_raw = raw.get("quality", {})
+    dup_raw = raw.get("dup", {})
 
     buckets = [
         Bucket(name=b.get("name", "untitled"), query=b.get("query", ""))
@@ -351,6 +380,14 @@ def load(path: str | None = None) -> Config:
             subs_weight=float(quality_raw.get("subs_weight", 0.6)),
             age_weight=float(quality_raw.get("age_weight", 0.2)),
             cross_weight=float(quality_raw.get("cross_weight", 0.2)),
+        ),
+        dup=DupConfig(
+            enabled=bool(dup_raw.get("enabled", False)),
+            dark=bool(dup_raw.get("dark", True)),
+            lookback_days=int(dup_raw.get("lookback_days", 14)),
+            cosine=float(dup_raw.get("cosine", 0.18)),
+            trigram=float(dup_raw.get("trigram", 0.12)),
+            theme_cap=int(dup_raw.get("theme_cap", 2)),
         ),
     )
     return cfg

@@ -1,0 +1,162 @@
+"""Near-duplicate detection: the pairs it must catch, and the ones it must not."""
+
+import unittest
+
+from freshfeed import dup
+
+# Real titles from the 2026-11-30 feed.
+POP_A = "Pop!_OS 26.04 Has Landed! COSMIC Changes Everything 🚀"
+POP_B = "Pop!_OS 26.04 LTS Is Finally Here: Everything You Need To Know!"
+ZOM_A = "You're Spawning Wrong In Project Zomboid B42"
+ZOM_B = "Top 100 Project Zomboid WTF & Funny Moments! #87"
+KING_A = "Jungle | Veteran | Kingdom Rush Frontiers"
+KING_B = "Kingdom Rush 6 Dwarven Culverin"
+TRUMP_A = "Donald Trump’s Thanksgiving post is his CRAZIEST yet"
+TRUMP_B = "Everything Donald Trump touches falls apart! #trump #donaldtrump"
+CAFE_A = "Internet Cafe Tycoon (Roblox)"
+CAFE_B = "Internet Cafe 98 Ep1: A First Look and a 26.4k Dial-Up Modem"
+COOK_A = "How Chefs Clean & Cook A Giant Lobster From Scratch"
+COOK_B = "Cook Once, Eat All Month! BIG Freezer Cooking Day From Scratch"
+REST_A = "ASMR Car Restoration | 90-Year-Old 1936 Stout Scarab Found in an Abandoned Airship Hangar"
+REST_B = (
+    "From Scrap to Like New! Amazing Truck Chassis Restoration | Heavy Truck Repair"
+)
+
+# Pairs the earlier versions wrongly merged.
+NOISE_A = "Float Card Review for 2025: What You Need to Know!"
+NOISE_B = "Pop!_OS 26.04 LTS Is Finally Here: Everything You Need To Know!"
+NOISE_C = "Things that Ruin Your Workshop Projects (and how to avoid them)"
+NOISE_D = "How to Ruin Your Life at 16"
+
+NOISE = [
+    "How To Make Turducken",
+    "How to Connect Claude AI to Roblox Studio & Make Viral Games (FREE)",
+    "Can Linux Mint Beat CachyOS on its Home Turf in 2026",
+    'How to Beat THE EVIL DOPPLEGANGER in "Other Mommy"',
+    "Ubuntu Desktop Setup for Beginners",
+    "VMware Fusion vs Parallels Desktop (2026): Is Parallels Still Worth $100 a Year?",
+]
+
+
+def _index(titles):
+    return dup.Index(titles)
+
+
+class TestNamed(unittest.TestCase):
+    def test_version_token_survives(self):
+        self.assertIn("26.04", dup.named(POP_A))
+
+    def test_first_word_alone_is_not_a_name(self):
+        # "How" at the start of a sentence must not count as a proper noun
+        self.assertNotIn("how", dup.named("How to Make Turducken"))
+
+    def test_mid_sentence_capital_counts(self):
+        self.assertIn("zomboid", dup.named("Top 100 Project Zomboid WTF"))
+
+
+class TestPairs(unittest.TestCase):
+    def setUp(self):
+        self.titles = [
+            POP_A,
+            POP_B,
+            ZOM_A,
+            ZOM_B,
+            KING_A,
+            KING_B,
+            TRUMP_A,
+            TRUMP_B,
+            CAFE_A,
+            CAFE_B,
+            COOK_A,
+            COOK_B,
+            REST_A,
+            REST_B,
+        ]
+        self.index = _index(self.titles + NOISE)
+        self.rules = dup.Rules().scaled(len(self.titles) + len(NOISE))
+
+    def test_known_duplicates_are_caught(self):
+        for a, b in (
+            (POP_A, POP_B),
+            (ZOM_A, ZOM_B),
+            (KING_A, KING_B),
+            (TRUMP_A, TRUMP_B),
+            (CAFE_A, CAFE_B),
+        ):
+            self.assertTrue(self.index.is_duplicate(a, b, self.rules), (a, b))
+
+    def test_phrase_noise_is_not_a_duplicate(self):
+        for a, b in (
+            (NOISE_A, NOISE_B),  # "you need to know"
+            (NOISE_C, NOISE_D),  # "ruin"
+            (NOISE[0], NOISE[1]),  # "make"
+            (NOISE[4], NOISE[5]),  # "desktop"
+        ):
+            self.assertFalse(self.index.is_duplicate(a, b, self.rules), (a, b))
+
+    def test_genre_pair_is_a_theme_not_a_duplicate(self):
+        self.assertFalse(self.index.is_duplicate(COOK_A, COOK_B, self.rules))
+        self.assertGreaterEqual(
+            len(self.index.shared_content(COOK_A, COOK_B, self.rules.theme_df_max)),
+            self.rules.theme_shared,
+        )
+        self.assertFalse(self.index.is_duplicate(REST_A, REST_B, self.rules))
+
+
+class TestGuard(unittest.TestCase):
+    def setUp(self):
+        self.index = _index(
+            [POP_A, POP_B, ZOM_A, ZOM_B, COOK_A, COOK_B, REST_A, REST_B] + NOISE
+        )
+        self.rules = dup.Rules(theme_cap=2).scaled(8 + len(NOISE))
+
+    def _guard(self):
+        return dup.Guard(self.index, self.rules)
+
+    def test_second_duplicate_is_refused(self):
+        g = self._guard()
+        self.assertIsNone(g.check(POP_A))
+        g.add(POP_A)
+        reason = g.check(POP_B)
+        self.assertIsNotNone(reason)
+        self.assertTrue(reason.startswith("duplicate:"))
+
+    def test_theme_cap_allows_two_then_refuses(self):
+        g = self._guard()
+        for title in (COOK_A, COOK_B):
+            self.assertIsNone(g.check(title), title)
+            g.add(title)
+        # a third cooking-from-scratch item is over the cap, even though it is
+        # not a duplicate of either: they share content words, not a subject
+        self.assertIsNotNone(g.check("Cooking From Scratch: Weeknight Soup"))
+
+    def test_unrelated_titles_pass(self):
+        g = self._guard()
+        g.add(POP_A)
+        self.assertIsNone(g.check("A Documentary About Roman Aqueducts"))
+
+
+class TestCrossDay(unittest.TestCase):
+    def test_repeat_of_a_recent_day_is_flagged(self):
+        served = [POP_A, COOK_A]
+        cands = [POP_B, "A Documentary About Roman Aqueducts"]
+        rules = dup.Rules().scaled(len(served) + len(cands))
+        index = dup.Index(cands + served)
+        hits = dup.cross_day(served, cands, rules, index=index)
+        self.assertEqual(hits[0], POP_A)
+        self.assertIsNone(hits[1])
+
+    def test_theme_is_not_a_cross_day_duplicate(self):
+        served = [COOK_A]
+        cands = [COOK_B]
+        rules = dup.Rules().scaled(2)
+        index = dup.Index(cands + served)
+        hits = dup.cross_day(served, cands, rules, index=index)
+        self.assertIsNone(hits[0])
+
+    def test_no_served_titles(self):
+        self.assertEqual(dup.cross_day([], ["x"], dup.Rules()), [None])
+
+
+if __name__ == "__main__":
+    unittest.main()

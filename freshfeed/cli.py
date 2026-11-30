@@ -21,6 +21,7 @@ from . import (
     corpus,
     db,
     discover,
+    dup,
     expand,
     freetube,
     lang,
@@ -1283,6 +1284,64 @@ def select_picks_or_bands(conn, cfg, day):
     return select.picks_for_day(conn, day, cfg.filters.languages)
 
 
+def cmd_dup_report(args: argparse.Namespace) -> int:
+    """Dry run for the subject gate: what it would have caught, and why."""
+    cfg = config.load(args.config)
+    conn = _connect(cfg)
+    window = (datetime.now(timezone.utc) - timedelta(days=args.days)).strftime("%Y-%m-%d")
+    rows = conn.execute(
+        "SELECT served_on, title FROM videos "
+        "WHERE served_on IS NOT NULL AND served_on >= ? ORDER BY served_on, title",
+        (window,),
+    ).fetchall()
+    titles = [r["title"] for r in rows]
+    if len(titles) < 2:
+        print(f"not enough served titles in the last {args.days} days ({len(titles)})")
+        return 0
+
+    rules = dup.Rules(
+        cosine=cfg.dup.cosine,
+        trigram=cfg.dup.trigram,
+        theme_cap=cfg.dup.theme_cap,
+    ).scaled(len(titles))
+    pairs = dup.find_pairs(titles, rules)
+    dups = [p for p in pairs if p[0] == "duplicate"]
+    themes = [p for p in pairs if p[0] == "theme"]
+
+    print(
+        f"{len(titles)} titles served in {args.days} days · "
+        f"df cut-offs duplicate<={rules.dup_df_max} theme<={rules.theme_df_max} · "
+        f"cosine>={rules.cosine} trigram>={rules.trigram}"
+    )
+    print(f"\nduplicates (same named subject): {len(dups)}")
+    for _kind, tok, cos, jac, i, j in dups[: args.limit]:
+        print(f"  {tok:<18} {cos:.2f}/{jac:.2f}  {rows[i]['served_on']}")
+        print(f"      {titles[i][:70]}")
+        print(f"      {titles[j][:70]}")
+    print(f"\ntheme pairs (same genre, capped at {rules.theme_cap}/day): {len(themes)}")
+    for _kind, tok, cos, jac, i, j in themes[: args.limit]:
+        print(f"  {tok:<18} {cos:.2f}/{jac:.2f}")
+        print(f"      {titles[i][:70]}")
+        print(f"      {titles[j][:70]}")
+
+    # What the gate would do to a fresh selection today, without changing anything.
+    corp = corpus.load_corpus(conn, cfg.path(cfg.db_path))
+    sel = bands.select(conn, cfg, corp, day=db.local_day(), target=cfg.target_items)
+    gate = [w for w in sel.warnings if "topic gate" in w]
+    print("\ndry run against today's candidate pool:")
+    for warning in gate:
+        print(f"  {warning}")
+    if not gate:
+        print("  nothing would be dropped")
+    print(
+        "\nthe gate is "
+        + ("ON" if cfg.dup.enabled else "OFF (dark: measured only)")
+
+        + "; set [dup] enabled = true to enforce it"
+    )
+    return 0
+
+
 def cmd_report(args: argparse.Namespace) -> int:
     cfg = config.load(args.config)
     conn = _connect(cfg)
@@ -1389,6 +1448,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--detach", action="store_true", help="launch and return immediately"
     )
     pl.set_defaults(func=cmd_play)
+
+    dp = sub.add_parser(
+        "dup-report", help="near-duplicate / same-theme dry run (no changes)"
+    )
+    dp.add_argument("--days", type=int, default=14, help="window in days (default 14)")
+    dp.add_argument("--limit", type=int, default=12, help="pairs to print per kind")
+    dp.set_defaults(func=cmd_dup_report)
 
     rp = sub.add_parser("report", help="band/query attention report")
     rp.add_argument("--days", type=int, default=7, help="window in days (default 7)")
