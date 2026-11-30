@@ -365,3 +365,44 @@ Hooked at `select.candidates` + `bands.candidates` (future picks) and at
 Known limit: a short Latin-script title in another language with no common function
 words (a brand name) still passes. This is a filter, not a detector; it favours
 never dropping English.
+
+## 2026-11-30 — FreeTube cache ingestion removed (it broke the daily run)
+
+The 09:06 scheduled run failed with `TypeError: '<=' not supported between
+instances of 'str' and 'int'` in `freetube.py`: FreeTube's `subscription-cache.db`
+stores 1,924 `lengthSeconds` values as clock text (`"0:00"`), which the code
+compared to `60`. The run aborted before fetching anything, so the feed silently
+stayed on yesterday's page.
+
+Removed the whole cache-ingestion path — `_ingest_freetube_cache` and its call in
+`cmd_run`, plus `iter_subscription_cache` / `CachedVideo` / `default_cache_path` in
+`freetube.py`. FreeTube is uninstalled, so the path could only ever fail. FreeTube's
+playlist **push** code is untouched (still gated on `freetube.push = false`).
+`freetube_cache` stays in `report.SOURCES` so historical rows still report.
+
+Stale user data was moved out of the way to
+`~/.local/state/freshfeed/archive/freetube-config-20261130/` (not deleted; contains
+history/playlists/settings, no credentials). Two obsolete tests were removed and one
+converted to assert the ingestion API is gone: 151 tests green, `verify` green.
+
+## 2026-11-30 — `freshfeed play` hands the playlist to Haruna, not mpv
+
+Owner: mpv has poor playlist management; feed into **Haruna** instead.
+
+Haruna 1.9.1 accepts a positional file and detects the m3u by **mime type**
+(`audio/x-mpegurl`), expanding it into individual playlist items
+(`PlaylistModel::handleLocalFile` → `addM3uItems`). A *single* positional file
+**replaces** its default playlist (`PlaylistManager::initialize` uses
+`Behavior::Clear`), so each FreshFeed launch is a clean list instead of appending to
+yesterday's. That is exactly the m3u we already write, so the playlist format did not
+change — only the player invocation.
+
+- `cmd_play` builds `haruna <m3u> --ytdl-format-selection=<fmt>`, keeping the same
+  1080p cap as before; `--player mpv` (or Haruna missing) falls back to
+  `mpv --playlist=<m3u> --force-window=yes --ytdl-format=<fmt>`.
+- Playback is still yt-dlp: Haruna finds `yt-dlp` on `PATH`, so `cmd_play` keeps
+  prepending `~/.local/bin` to the child environment.
+- `--player {auto,haruna,mpv}` added; default `auto` = Haruna if installed.
+- The shortcut is now "FreshFeed (Haruna)" (`freshfeed-play.desktop`); its `Exec` is
+  unchanged. Tests: `tests/test_play.py` (5). `bin/ff-player` stays but is now dead
+  (legacy FreeTube shim).

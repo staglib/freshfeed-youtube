@@ -10,15 +10,12 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest.mock import patch
 
 from freshfeed import (
-    cli,
     config,
     corpus,
     db,
     expand,
-    freetube,
     queries,
     report,
     takeout,
@@ -46,18 +43,6 @@ def _vid(i: int) -> str:
 
 def _rvid(i: int) -> str:
     return f"r{i:010d}"
-
-
-def _cached(video_id, channel_id, channel_name):
-    return freetube.CachedVideo(
-        video_id=video_id,
-        channel_id=channel_id,
-        channel_name=channel_name,
-        title="T",
-        published_at=None,
-        is_short=0,
-        views=None,
-    )
 
 
 def _lockup_payload(items):
@@ -100,47 +85,6 @@ def add_served(conn, vid, cid, band, pool="A", day=TODAY):
         "UPDATE videos SET served_on=?, served_pool=?, band=? WHERE video_id=?",
         (day, pool, band, vid),
     )
-
-
-class TestCacheActiveFlag(unittest.TestCase):
-    def test_existing_subscribed_channel_stays_active(self):
-        conn = new_conn()
-        try:
-            cfg = config.Config()
-            db.upsert_channel(
-                conn, _cid(1), name="sub", origin="takeout_subs", active=1, subscribed=1
-            )
-            with patch.object(
-                freetube,
-                "iter_subscription_cache",
-                return_value=[_cached(_vid(0), _cid(1), "sub")],
-            ):
-                cli._ingest_freetube_cache(conn, cfg)
-            row = conn.execute(
-                "SELECT active, subscribed FROM channels WHERE channel_id=?", (_cid(1),)
-            ).fetchone()
-            self.assertEqual(row["active"], 1)
-            self.assertEqual(row["subscribed"], 1)
-        finally:
-            conn.close()
-
-    def test_unknown_channel_inserted_inactive(self):
-        conn = new_conn()
-        try:
-            cfg = config.Config()
-            with patch.object(
-                freetube,
-                "iter_subscription_cache",
-                return_value=[_cached(_vid(0), _cid(2), "new")],
-            ):
-                cli._ingest_freetube_cache(conn, cfg)
-            row = conn.execute(
-                "SELECT active FROM channels WHERE channel_id=?", (_cid(2),)
-            ).fetchone()
-            self.assertIsNotNone(row)
-            self.assertEqual(row["active"], 0)
-        finally:
-            conn.close()
 
 
 class TestWatchedTitles(unittest.TestCase):

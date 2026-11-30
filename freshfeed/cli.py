@@ -32,6 +32,9 @@ from . import (
     telemetry,
 )
 
+# Cap at 1080p: YouTube's own ceiling for most videos and the owner's choice.
+YOUTUBE_FORMAT = "bv*[height<=1080]+ba/b[height<=1080]/b"
+
 
 def _connect(cfg: config.Config) -> sqlite3.Connection:
     conn = db.connect(cfg.path(cfg.db_path))
@@ -277,36 +280,6 @@ def _ingest_discovery(
     return len(found), kept, errors
 
 
-def _ingest_freetube_cache(conn: sqlite3.Connection, cfg: config.Config) -> int:
-    """Ingest FreeTube's subscription cache (read-only, no network).
-
-    Unknown videos are stored with ``source='freetube_cache'`` and are never
-    mapped to a discovery bucket (they are the same channels, not new ones).
-    """
-    kept = 0
-    for v in freetube.iter_subscription_cache():
-        if not v.channel_id:
-            continue
-        # Never deactivate a channel the user already polls: the cache lists the
-        # same subscribed channels the RSS set polls, and rewriting active=0
-        # would silently drop them from the next run.
-        db.ensure_inactive_channel(
-            conn, v.channel_id, name=v.channel_name, origin="freetube_cache"
-        )
-        if db.upsert_video(
-            conn,
-            v.video_id,
-            v.channel_id,
-            v.title,
-            v.published_at,
-            v.is_short,
-            v.views,
-            "freetube_cache",
-        ):
-            kept += 1
-    return kept
-
-
 def cmd_discover(args: argparse.Namespace) -> int:
     cfg = config.load(args.config)
     conn = _connect(cfg)
@@ -370,10 +343,6 @@ def cmd_run(args: argparse.Namespace) -> int:
         request_budget=cfg.discover.request_budget,
         daily=daily,
     )
-    if not args.no_fetch:
-        cache_kept = _ingest_freetube_cache(conn, cfg)
-        if cache_kept:
-            print(f"freetube cache  {cache_kept} new")
     if not args.no_fetch and cfg.discover_enabled:
         discovered, new_from_search, disc_errors = _ingest_discovery(
             conn, cfg, corp, limiter=limiter
@@ -1119,12 +1088,26 @@ def cmd_expand(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_play(args: argparse.Namespace) -> int:
-    """Queue today's items into an m3u and hand it to mpv.
+def _player_command(player: str, m3u: Path, exe: str) -> list[str]:
+    """Build a player command line. Haruna takes the m3u positionally and
+    expands it; mpv needs ``--playlist``."""
+    if player == "haruna":
+        return [exe, str(m3u), f"--ytdl-format-selection={YOUTUBE_FORMAT}"]
+    return [
+        exe,
+        f"--playlist={m3u}",
+        "--force-window=yes",
+        f"--ytdl-format={YOUTUBE_FORMAT}",
+    ]
 
-    FreeTube's own extractor is refused by YouTube (PoToken), so playback goes
-    through yt-dlp via mpv's ytdl hook.  This is also the lean-back path the
-    project always wanted: a local playlist, no recommendation surface.
+
+def cmd_play(args: argparse.Namespace) -> int:
+    """Queue today's items into an m3u and hand it to Haruna (mpv as fallback).
+
+    Haruna detects the m3u by mime type and expands it into real playlist items,
+    and a single positional file *replaces* its default playlist, so every
+    FreshFeed launch starts from a clean list instead of appending to last
+    night's. Playback still goes through yt-dlp, which Haruna drives itself.
     """
     import shutil
     import subprocess
@@ -1149,18 +1132,20 @@ def cmd_play(args: argparse.Namespace) -> int:
     print(f"queued     {len(picked)} items -> {m3u}")
     if args.dry_run:
         return 0
-    player = shutil.which("mpv") or "/usr/bin/mpv"
     env = dict(os.environ)
     env["PATH"] = f"{Path.home()}/.local/bin:" + env.get("PATH", "/usr/bin:/bin")
     if not (shutil.which("yt-dlp", path=env["PATH"])):
-        print("yt-dlp not found on PATH; mpv cannot resolve YouTube", file=sys.stderr)
+        print(
+            "yt-dlp not found on PATH; the player cannot resolve YouTube",
+            file=sys.stderr,
+        )
         return 2
-    cmd = [
-        player,
-        f"--playlist={m3u}",
-        "--force-window=yes",
-        "--ytdl-format=bv*[height<=1080]+ba/b[height<=1080]/b",
-    ]
+    player = args.player
+    if player == "auto":
+        # Haruna first: it is the player with a usable playlist UI.
+        player = "haruna" if shutil.which("haruna", path=env["PATH"]) else "mpv"
+    exe = shutil.which(player, path=env["PATH"]) or player
+    cmd = _player_command(player, m3u, exe)
     print("player     " + " ".join(cmd))
     if args.detach:
         subprocess.Popen(
@@ -1267,9 +1252,17 @@ def build_parser() -> argparse.ArgumentParser:
     ex.add_argument("--dry-run", action="store_true", help="count without writing")
     ex.set_defaults(func=cmd_expand)
 
-    pl = sub.add_parser("play", help="queue today's items into mpv (yt-dlp playback)")
+    pl = sub.add_parser(
+        "play", help="queue today's items into Haruna (yt-dlp playback)"
+    )
     pl.add_argument("--limit", type=int, default=None, help="first N items only")
     pl.add_argument("--day", default=None)
+    pl.add_argument(
+        "--player",
+        choices=("auto", "haruna", "mpv"),
+        default="auto",
+        help="player to launch (default: haruna if installed, else mpv)",
+    )
     pl.add_argument(
         "--dry-run", action="store_true", help="write the m3u, do not launch"
     )

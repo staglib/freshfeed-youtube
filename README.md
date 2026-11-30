@@ -6,7 +6,7 @@ the recommendation system for it.
 
 Status: **Phase 2 closed 2026-11-30 — bands, generated queries, related expansion.
 FreeTube retired 2026-11-30; the feed is used through the HTML page (links open
-YouTube in a new tab) or the MPV shortcut.** Phase 1 closeout is
+YouTube in a new tab) or the Haruna playlist shortcut.** Phase 1 closeout is
 `CLOSEOUT-PHASE-1.md`; Phase 2 closeout is `CLOSEOUT-PHASE-2.md`; the design and its
 review rounds are `PHASE-2-PROPOSAL.md` (rev 4, signed off).
 
@@ -33,7 +33,7 @@ resurfacing**, not a channel monoculture. Dedupe is the load-bearing feature.
 | `SPEC.md` | The specification: sources, schema, pipeline, failure model, acceptance tests |
 | `DECISIONS.md` | Decision record: design choices, review verdicts, corrections |
 | `freshfeed/` | The program (stdlib Python) |
-| `bin/` | `freshfeed` (CLI wrapper), `ff-player` (mpv + yt-dlp shim) |
+| `bin/` | `freshfeed` (CLI wrapper), `ff-player` (legacy FreeTube mpv shim, unused) |
 | `systemd/` | Units and timer to copy into `~/.config/systemd/user` |
 | `tools/` | `measure_takeout.py` — baseline metrics from a Takeout export |
 | `tests/` | 144 unit tests plus RSS and `next` fixtures |
@@ -54,11 +54,13 @@ Live data is **not** kept here:
 ## Runtime and dependencies
 
 - Python 3.11+ (runs on 3.14), stdlib only — no venv, no third-party packages.
-- `sqlite3` CLI present for inspection; `mpv` present but unused.
+- `sqlite3` CLI present for inspection.
 - **FreeTube was removed** 2026-11-30 (its player kept SABR-reloading on this IP).
   The feed is a static HTML page whose title links open `youtu.be` in a new browser
-  tab; `mpv` + `yt-dlp` (`~/.local/bin/yt-dlp`, used by `freshfeed play` and the
-  "FreshFeed (MPV)" shortcut) is the optional in-app player.
+  tab; **Haruna** + `yt-dlp` (`~/.local/bin/yt-dlp`) is the optional in-app player,
+  reached through `freshfeed play` and the "FreshFeed (Haruna)" shortcut. Haruna
+  expands the generated m3u into a real playlist; `mpv --playlist` is the fallback
+  when Haruna is not installed (`freshfeed play --player mpv` forces it).
 - systemd user timer, not cron; `Persistent=true` covers missed runs after suspend.
 
 ## Data
@@ -70,10 +72,11 @@ into this project.
 
 Note: Google produced **HTML** even though JSON was selected. The parser handles both.
 
-Phase 2 could also read FreeTube's own `history.db` (titles and descriptions) and
-`subscription-cache.db` (videos already fetched, ingested as `freetube_cache`, never
-counted as discovery). FreeTube is gone now, so these are optional: if the files are
-absent the corpus simply uses the Takeout export.
+Phase 2 could also read FreeTube's own `history.db` (titles and descriptions). FreeTube
+is gone now, so this is optional: if the file is absent the corpus simply uses the
+Takeout export. Its `subscription-cache.db` ingestion was **removed** on 2026-11-30 —
+the file stores some durations as text (`"0:00"`), which crashed the whole run, and the
+feature was pointless once FreeTube was uninstalled.
 
 Served videos are filtered by language with `[filters] languages` (an allow-list;
 here `["en", "ar"]`). Titles are the only signal before a video is served, so the
@@ -99,6 +102,10 @@ python3 -m freshfeed run --no-fetch
 python3 -m freshfeed today
 python3 -m freshfeed dismiss <video-id>
 python3 -m freshfeed dismiss-channel https://www.youtube.com/channel/UC...
+
+# lean-back playback: today's list as an m3u, opened in Haruna
+# (mpv fallback; --player mpv|haruna, --limit N, --dry-run, --day)
+python3 -m freshfeed play
 
 # run the discovery buckets now (no API key needed)
 python3 -m freshfeed discover
@@ -152,10 +159,11 @@ Undo with `systemctl --user disable --now freshfeed.timer`.
 
 FreeTube was retired 2026-11-30: its player kept hitting the SABR reload loop because
 YouTube greylists this IP's WEB client. The feed is now a static HTML page whose links
-open YouTube in the browser (new tab), with the "FreshFeed (MPV)" shortcut as an
-optional in-app player. The FreeTube-only pieces (watch telemetry sidecar, playlist
-push, subscription push, launcher) were removed; `verify` now reports the telemetry
-check as "skipped (telemetry disabled)".
+open YouTube in the browser (new tab), with the "FreshFeed (Haruna)" shortcut as an
+optional in-app player (Haruna gets the m3u positionally and expands it into a real
+playlist; mpv remains the fallback). The FreeTube-only pieces (watch telemetry sidecar,
+playlist push, subscription push, launcher) were removed; `verify` now reports the
+telemetry check as "skipped (telemetry disabled)".
 
 Still deferred: Phase 3 (knobs in a UI), an in-app dismiss control, and phone/TV
 delivery (see `BACKLOG.md`).

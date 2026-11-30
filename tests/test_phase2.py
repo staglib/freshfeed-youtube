@@ -12,7 +12,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from freshfeed import bands, config, corpus, db, queries, takeout, freetube
+from freshfeed import bands, cli, config, corpus, db, queries, takeout, freetube
 
 NOW = datetime(2026, 11, 29, 12, 0, tzinfo=timezone.utc)
 DAY = "2026-11-29"
@@ -612,39 +612,11 @@ class TestSearchHistory(unittest.TestCase):
 
 
 class TestSubscriptionCache(unittest.TestCase):
-    def test_reads_known_shape(self):
-        import tempfile as _tmp
+    """Retired: FreeTube cache ingestion removed 2026-11-30 (FreeTube uninstalled)."""
 
-        line = json.dumps(
-            {
-                "_id": "UCaaaaaaaaaaaaaaaaaaaaaa",
-                "videos": [
-                    {
-                        "type": "video",
-                        "videoId": "D6fw0VNtEw4",
-                        "title": "A title",
-                        "author": "Chan",
-                        "authorId": "UCaaaaaaaaaaaaaaaaaaaaaa",
-                        "viewCount": 3400,
-                        "published": 1701314993254,
-                        "lengthSeconds": 419,
-                        "liveNow": False,
-                        "isUpcoming": False,
-                        "isStation": False,
-                    }
-                ],
-            }
-        )
-        with _tmp.NamedTemporaryFile("w", delete=False) as fh:
-            fh.write(line + "\n")
-            fh.write("{not json\n")
-            path = fh.name
-        items = list(freetube.iter_subscription_cache(Path(path)))
-        self.assertEqual(len(items), 1)
-        self.assertEqual(items[0].video_id, "D6fw0VNtEw4")
-        self.assertEqual(items[0].source if hasattr(items[0], "source") else None, None)
-        self.assertEqual(items[0].is_short, 0)
-        self.assertTrue(items[0].published_at)
+    def test_ingestion_path_is_gone(self):
+        self.assertFalse(hasattr(freetube, "iter_subscription_cache"))
+        self.assertFalse(hasattr(cli, "_ingest_freetube_cache"))
 
 
 class TestMigrationIdempotency(unittest.TestCase):

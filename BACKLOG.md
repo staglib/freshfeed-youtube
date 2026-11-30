@@ -119,7 +119,7 @@ pacing (`collect.request_delay`) — see DECISIONS.
 force the IOS client, setting `externalPlayer=true` to a shim that never fired,
 and switching FreeTube to Invidious. All removed; settings reverted to stock.
 
-**Still true and useful:** `freshfeed play` (mpv + yt-dlp) remains a working
+**Still true and useful:** `freshfeed play` (Haruna + yt-dlp) remains a working
 alternative, and yt-dlp at `~/.local/bin/yt-dlp` is what makes it work.
 
 ## Smaller items (already known, unscheduled)
@@ -154,4 +154,4 @@ changes. Left here only as a record of what was tried and why it did not work.
 
 **Vehicle if it ever works:** patching `~/.local/share/.../app.asar` is only for iteration. A durable install needs either the real `/usr/lib/freetube/app.asar` (requires the owner's sudo) or a pacman post-transaction hook; a home-directory copy drifts from upstream, is not what the launcher starts, and shares `~/.config/FreeTube` with the stock app (SingletonLock collisions).
 
-**Today's answer:** `freshfeed play` (mpv + yt-dlp), verified working.
+**Today's answer:** `freshfeed play` (Haruna + yt-dlp), verified working.
