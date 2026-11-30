@@ -652,3 +652,14 @@ on 127.0.0.1 with no dependency and nothing exposed to the network.
 
 Not built yet: a settings panel in the page (the API exists), and per-item
 "more like this" separate from a channel vote.
+
+### Enabled 2026-11-30 (owner decision)
+
+After seeing what the dry run would drop, the owner turned the gate on for the
+live config (`[dup] enabled = true`). The dark-mode default stays in the code and
+in the generated config, so a fresh install still measures before it refuses.
+
+Checked before switching: a simulated fresh day still fills 50/50 with the gate
+on (66 cross-day repeats removed from supply, no same-day collisions in that
+draw), so enabling it cannot starve the feed on current supply. Turning it off
+again is one line, and `freshfeed dup-report` keeps working either way.

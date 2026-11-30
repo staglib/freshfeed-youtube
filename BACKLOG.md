@@ -7,7 +7,7 @@ why it matters, and what must be true before it starts.
 
 - [x] Page: thumbnail is a link, one click autoplays (all three links), keyboard Enter follows the anchor
 - [x] Channel quality, design A: display order plus a measured-poor guard
-- [ ] Duplicate/theme gate: judge `freshfeed dup-report --days 30`, then set `[dup] enabled = true`
+- [x] Duplicate/theme gate: shipped dark, then enabled by the owner 2026-11-30 after `dup-report`
 - [x] Language checks: typed result, pacing, block cooldown, channel prior, degraded warning
 - [x] Local serve: thumbs up/down and tier-1 knob API on loopback
 - [ ] Settings panel in the page (the `/api/knob` API exists; no UI yet)
