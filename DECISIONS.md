@@ -295,3 +295,22 @@ added (and the FreeTube-playback diagnosis was corrected in BACKLOG.md):
   `DailyBudgetExhausted` error stops the source cleanly.
 
 Verified: 144 tests green, `freshfeed verify` 10/10.
+
+## 2026-11-30 — Root cause corrected; playback accepted; Phase 2 closed
+
+Correction to the entry above: the throttled egress IP was **Starlink** (AS14593,
+shared CGNAT), not a Proton VPN datacenter IP. The VPN was never changing the exit
+address; that attribution was wrong and is retracted. The mechanism stands
+unchanged: YouTube greylists the shared IP for the WEB innertube client (UNPLAYABLE)
+while IOS from the same IP returns OK, so FreeTube's local API falls back to SABR and
+reload-loops.
+
+Owner decision, 2026-11-30: playback is accepted as-is. The "YouTube blocked your IP"
+banner still appears but the video plays fine. No further changes to FreeTube or
+Proton settings. FreeTube reverted to stock (local backend); Proton split-tunnel
+reverted to its original app list. The PoToken / client-switch patch experiment is
+abandoned.
+
+Phase 2 closed: 144 tests green, `verify` 10/10. See `CLOSEOUT-PHASE-2.md`.
+Deferred to Phase 3 (blocked on real per-band attention): the UI knobs and in-app
+controls in `BACKLOG.md`.

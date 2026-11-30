@@ -4,9 +4,10 @@ A personal, local feed of YouTube videos that are provably new to one viewer.
 YouTube is used as a video host; novelty is enforced by local rule, not by asking
 the recommendation system for it.
 
-Status: **Phase 2 built 2026-11-29 — bands, generated queries, related expansion and
-watch telemetry.** Phase 1 closeout is `CLOSEOUT-PHASE-1.md`; the Phase 2 design and
-its three review rounds are `PHASE-2-PROPOSAL.md` (rev 4, signed off).
+Status: **Phase 2 closed 2026-11-30 — bands, generated queries, related expansion and
+watch telemetry.** Phase 1 closeout is `CLOSEOUT-PHASE-1.md`; Phase 2 closeout is
+`CLOSEOUT-PHASE-2.md`; the Phase 2 design and its three review rounds are
+`PHASE-2-PROPOSAL.md` (rev 4, signed off).
 
 ## Why this exists
 
@@ -26,6 +27,7 @@ resurfacing**, not a channel monoculture. Dedupe is the load-bearing feature.
 | `PHASE-2-PROPOSAL.md` | Phase 2 design, three review rounds, 36 findings closed |
 | `PHASE-2-ARCHITECTURE.drawio` | Data-flow diagram (open in draw.io) |
 | `CLOSEOUT-PHASE-1.md` | Phase 1 closeout: delivered, runbook, limits, rollback |
+| `CLOSEOUT-PHASE-2.md` | Phase 2 closeout: delivered, runbook, limits, playback resolution |
 | `verification-phase1-20261129.md` | Phase 1 test and live-state evidence |
 | `SPEC.md` | The specification: sources, schema, pipeline, failure model, acceptance tests |
 | `DECISIONS.md` | Decision record: design choices, review verdicts, corrections |
@@ -33,7 +35,7 @@ resurfacing**, not a channel monoculture. Dedupe is the load-bearing feature.
 | `bin/` | `freshfeed`, `freshfeed-open` (push, then FreeTube), `freshfeed-telemetry` |
 | `systemd/` | Units and timer to copy into `~/.config/systemd/user` |
 | `tools/` | `measure_takeout.py` — baseline metrics from a Takeout export |
-| `tests/` | 115 unit tests plus RSS and `next` fixtures |
+| `tests/` | 144 unit tests plus RSS and `next` fixtures |
 | `README.md` | This file |
 
 Inside `freshfeed/`, Phase 2 added `corpus.py` (affinity), `bands.py` (quota ledger),
@@ -101,7 +103,7 @@ python3 -m freshfeed push --force   # only if you accept it may be overwritten
 
 # inspect
 python3 -m freshfeed stats
-python3 -m freshfeed verify      # 9 checks, exits 1 on failure
+python3 -m freshfeed verify      # 10 checks, exits 1 on failure
 python3 -m freshfeed add-channel https://www.youtube.com/channel/UC...
 
 # phase 2: see and explain the day's generated queries
@@ -158,22 +160,27 @@ the unit and removing the flag from `bin/freshfeed-open`.
 
 ## Status
 
-**Phase 2 built and verified 2026-11-29.** 115 tests green.
+**Phase 2 closed 2026-11-30.** 144 tests green, `verify` 10/10. See
+`CLOSEOUT-PHASE-2.md` for the full record.
 
-- Selection is now a budget ledger: depth / adjacent / novel quotas with a global
+- Selection is a budget ledger: depth / adjacent / novel quotas with a global
   discovery floor, pool A ≥ 50%, and a per-query weekly cap. Novel is armed only, and
   only for items whose provenance is a corpus-derived query.
-- Discovery is generated from your own corpus (5,656 watches, 134 searches): depth,
-  PMI bridge and out-of-region/probe families, plus one-hop related expansion that
-  keeps only channels you do not already follow.
-- Verified on a cleaned copy: 50/50 items, discovery floor fully met, pool A 45/50,
-  `verify` V5–V8 green. On a live FreeTube: session captured with 10.7 s played and
-  coverage, id parsed from the real `/watch/<id>` route.
-- `verify` now also fails loudly when discovery stops reaching the feed, when a band
-  drifts, when one query floods, or when the sidecar dies.
+- Discovery is generated from the owner's own corpus: depth, PMI bridge and
+  out-of-region/probe families, plus one-hop related expansion that keeps only
+  channels not already followed.
+- Watch telemetry records what actually got played (played/coverage/seek/pause), so
+  `report` can show per-band attention instead of guessing.
+- Anti-poisoning: a hard per-day request budget and gentle pacing, so the feed's own
+  fetching stops greylisting the IP and breaking FreeTube playback.
 
-Still deferred: an in-app dismiss control, phone/TV delivery, and the FreeTube
-upstream telemetry hook (see `PHASE-2-PROPOSAL.md` §12).
+FreeTube playback (the "SABR reload" loop) was diagnosed as YouTube greylisting the
+Starlink egress IP for the WEB client; the owner accepted the current state — the
+"blocked IP" banner still appears but video plays fine — and no further FreeTube or
+Proton changes will be made. Details in `CLOSEOUT-PHASE-2.md` and `BACKLOG.md`.
+
+Still deferred: Phase 3 (knobs in a UI), an in-app dismiss control, phone/TV
+delivery, and the FreeTube upstream telemetry hook (see `BACKLOG.md`).
 
 ## Tests
 
