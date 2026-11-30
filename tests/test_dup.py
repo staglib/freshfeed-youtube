@@ -2,7 +2,7 @@
 
 import unittest
 
-from freshfeed import dup
+from freshfeed import bands, dup
 
 # Real titles from the 2026-11-30 feed.
 POP_A = "Pop!_OS 26.04 Has Landed! COSMIC Changes Everything 🚀"
@@ -191,3 +191,44 @@ class TestReviewRegressions(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class _Corpus:
+    def affinity(self, title):
+        return 0.0
+
+
+class TestEnabledGate(unittest.TestCase):
+    """With the gate on, the day really loses the duplicate."""
+
+    def test_enabled_gate_refuses_the_second_pop_os(self):
+        import sqlite3
+        from datetime import datetime, timezone
+
+        from freshfeed import config, db
+
+        conn = db.connect(":memory:")
+        db.init(conn)
+        now = datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc)
+        published = (now - __import__("datetime").timedelta(days=1)).isoformat()
+        for i, (vid, cid, title) in enumerate(
+            (
+                ("v1", "UC1", "Pop!_OS 26.04 Has Landed! COSMIC Changes Everything"),
+                ("v2", "UC2", "Pop!_OS 26.04 LTS Is Finally Here: Everything You Need To Know!"),
+                ("v3", "UC3", "A Documentary About Roman Aqueducts"),
+            )
+        ):
+            db.upsert_channel(conn, cid, name=cid, origin="test", active=1)
+            db.upsert_video(conn, vid, cid, title, published, 0, 100, "rss")
+        conn.commit()
+        cfg = config.Config(
+            target_items=2,
+            bands=config.BandsConfig(discovery_floor=0),
+            dup=config.DupConfig(enabled=True),
+        )
+        sel = bands.select(conn, cfg, _Corpus(), now=now, day="2026-11-30")
+        ids = {p.video_id for p in sel.items}
+        conn.close()
+        # one of the two Pop!_OS items survives, not both
+        self.assertEqual(len(ids & {"v1", "v2"}), 1)
+        self.assertIn("v3", ids)

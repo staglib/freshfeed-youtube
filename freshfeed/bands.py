@@ -196,7 +196,7 @@ def candidates(
            AND NOT EXISTS (SELECT 1 FROM dismissed d WHERE d.video_id = v.video_id)
            AND COALESCE((SELECT f.verdict FROM feedback f
                           WHERE f.channel_id = v.channel_id
-                          ORDER BY f.ts DESC LIMIT 1), '') <> 'down'
+                          ORDER BY f.ts DESC, f.rowid DESC LIMIT 1), '') <> 'down'
 
            AND NOT EXISTS (SELECT 1 FROM videos s
                             WHERE s.channel_id = v.channel_id AND s.served_on = ?)
@@ -470,9 +470,10 @@ def select(
         )
     elif dup_total:
         warnings.append(
-            "topic gate (dry run) would drop "
+            "topic gate (dry run) flagged "
             f"{dup_stats['duplicate']} duplicate(s), {dup_stats['theme']} over the "
-            f"theme cap and {dup_stats['cross_day']} repeat(s) of recent days"
+            f"theme cap and {dup_stats['cross_day']} repeat(s) of recent days "
+            "(approximate: the day still fills with the gate off)"
         )
 
     return BandSelection(

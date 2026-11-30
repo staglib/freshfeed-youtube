@@ -126,6 +126,12 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, html.encode(), "text/html; charset=utf-8")
             return
         if self.path == "/api/knobs":
+            # Reload on read: `freshfeed knobs --reset` runs in another process,
+            # and a long-running server must not keep serving stale values.
+            try:
+                self.__class__.cfg = config.load(self.cfg.config_path)
+            except config.ConfigError:
+                pass
             self._json(200, {"knobs": _current_knobs(self.cfg)})
             return
         self._json(404, {"error": "not found"})

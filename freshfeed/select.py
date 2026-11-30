@@ -75,7 +75,7 @@ def candidates(
            AND NOT EXISTS (SELECT 1 FROM dismissed d WHERE d.video_id = v.video_id)
            AND COALESCE((SELECT f.verdict FROM feedback f
                           WHERE f.channel_id = v.channel_id
-                          ORDER BY f.ts DESC LIMIT 1), '') <> 'down'
+                          ORDER BY f.ts DESC, f.rowid DESC LIMIT 1), '') <> 'down'
 
            AND NOT EXISTS (
                  SELECT 1 FROM videos s

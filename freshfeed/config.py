@@ -443,6 +443,8 @@ def validate_knob(name: str, raw):
         if not (0.0 <= lo < hi <= 1.0):
             raise ValueError(f"{name} needs 0 <= lo < hi <= 1, got {raw!r}")
         return pair
+    if isinstance(raw, bool):
+        raise ValueError(f"{name} needs a number, got {raw!r}")
     try:
         value = caster(raw)
     except (TypeError, ValueError):
@@ -484,11 +486,9 @@ def apply_overrides(cfg: Config, use_db: bool = True) -> Config:
         if caster is None:
             continue
         try:
-            value = json.loads(row["value"])
-            if caster is _pair:
-                value = _pair(value)
-            else:
-                value = caster(value)
+            # Re-validate as well as re-cast: a row edited by hand must not
+            # bypass the domain the API enforces.
+            value = validate_knob(name, json.loads(row["value"]))
         except (TypeError, ValueError):
             continue
         section, _, field_name = name.partition(".")

@@ -196,3 +196,35 @@ class FeedbackEffect(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Migration(unittest.TestCase):
+    def test_old_feedback_table_without_channel_id_is_rebuilt(self):
+        from freshfeed import db as dbmod
+
+        conn = dbmod.connect(":memory:")
+        conn.execute(
+            "CREATE TABLE feedback (video_id TEXT, verdict TEXT, ts TEXT, "
+            "PRIMARY KEY (video_id, ts))"
+        )
+        conn.execute("INSERT INTO feedback VALUES ('v1','down','2026-11-30T10:00:00')")
+        conn.execute("INSERT INTO feedback VALUES ('v1','up','2026-11-30T10:00:01')")
+        dbmod.init(conn)
+        rows = conn.execute("SELECT video_id, verdict FROM feedback").fetchall()
+        pk = [c["name"] for c in conn.execute("PRAGMA table_info(feedback)") if c["pk"]]
+        conn.close()
+        self.assertEqual(pk, ["video_id"])
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["verdict"], "up")  # the later row wins
+
+    def test_second_init_is_a_noop(self):
+        from freshfeed import db as dbmod
+
+        conn = dbmod.connect(":memory:")
+        dbmod.init(conn)
+        dbmod.add_feedback(conn, "v1", "UC1", "down")
+        dbmod.init(conn)  # must not rebuild or lose the row
+        self.assertEqual(
+            conn.execute("SELECT COUNT(*) FROM feedback").fetchone()[0], 1
+        )
+        conn.close()

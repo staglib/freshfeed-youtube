@@ -1331,12 +1331,14 @@ def cmd_knobs(args: argparse.Namespace) -> int:
     conn = _connect(cfg)
     if args.clear_feedback:
         removed = db.clear_feedback(conn)
+        db.audit(conn, "feedback", f"cleared {removed}")
         conn.commit()
         print(f"feedback   cleared {removed} verdict(s)")
         conn.close()
         return 0
     if args.reset_all:
         cur = conn.execute("DELETE FROM rules WHERE key LIKE 'override:%'")
+        db.audit(conn, "knobs", f"reset all ({cur.rowcount})")
         conn.commit()
         print(f"knobs      removed {cur.rowcount} override(s)")
         conn.close()

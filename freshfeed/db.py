@@ -124,7 +124,13 @@ CREATE TABLE IF NOT EXISTS video_lang (
 
 
 def utcnow() -> str:
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    """UTC timestamp with microseconds.
+
+    Second precision made a down/up pair within the same second a tie, and the
+    "latest verdict wins" query then had no tiebreak — a channel could stay
+    muted after an up-vote.
+    """
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds")
 
 
 def local_day() -> str:
@@ -176,27 +182,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
     ):
         if name not in ccols:
             conn.execute(f"ALTER TABLE channels ADD COLUMN {name} {decl}")
-    fcols = conn.execute("PRAGMA table_info(feedback)").fetchall()
-    if fcols:
-        pk = [c["name"] for c in fcols if c["pk"]]
-        if pk != ["video_id"]:
-            # The first version keyed on (video_id, ts), which made a verdict
-            # impossible to change. Rebuild with one row per video.
-            conn.execute("ALTER TABLE feedback RENAME TO feedback_old")
-            conn.execute(
-                """CREATE TABLE feedback (
-                     video_id   TEXT PRIMARY KEY,
-                     channel_id TEXT,
-                     verdict    TEXT NOT NULL,
-                     ts         TEXT NOT NULL
-                   )"""
-            )
-            conn.execute(
-                "INSERT OR REPLACE INTO feedback (video_id, channel_id, verdict, ts) "
-                "SELECT video_id, channel_id, verdict, ts FROM feedback_old "
-                "ORDER BY ts"
-            )
-            conn.execute("DROP TABLE feedback_old")
+    _rebuild_feedback(conn)
     wcols = {row["name"] for row in conn.execute("PRAGMA table_info(watched)")}
     if "title" not in wcols:
         conn.execute("ALTER TABLE watched ADD COLUMN title TEXT")
@@ -629,3 +615,50 @@ def audit(conn: sqlite3.Connection, key: str, value: str) -> None:
         "INSERT INTO config_audit (ts, key, value) VALUES (?, ?, ?)",
         (utcnow(), key, value),
     )
+
+
+def _rebuild_feedback(conn: sqlite3.Connection) -> None:
+    """Move the first-version feedback table to one row per video, atomically.
+
+    The old table was keyed ``(video_id, ts)``, so a verdict could not be
+    changed. The rebuild is a single transaction: a crash mid-way must not leave
+    a committed, empty table that the next run would accept as already migrated.
+    The old column set is checked rather than assumed — the earliest table may
+    predate ``channel_id``.
+    """
+    cols = [c["name"] for c in conn.execute("PRAGMA table_info(feedback)")]
+    if not cols:
+        return
+    pk = [c["name"] for c in conn.execute("PRAGMA table_info(feedback)") if c["pk"]]
+    if pk == ["video_id"]:
+        return
+
+    channel_expr = "channel_id" if "channel_id" in cols else "NULL"
+    order = "ts" if "ts" in cols else "rowid"
+    ts_expr = "ts" if "ts" in cols else "''"
+    rows = conn.execute(
+        f"SELECT video_id, {channel_expr}, verdict, {ts_expr} FROM feedback "
+        f"ORDER BY {order}, rowid"
+    ).fetchall()
+
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        conn.execute("ALTER TABLE feedback RENAME TO feedback_old")
+        conn.execute(
+            """CREATE TABLE feedback (
+                 video_id   TEXT PRIMARY KEY,
+                 channel_id TEXT,
+                 verdict    TEXT NOT NULL,
+                 ts         TEXT NOT NULL
+               )"""
+        )
+        conn.executemany(
+            "INSERT OR REPLACE INTO feedback (video_id, channel_id, verdict, ts) "
+            "VALUES (?, ?, ?, ?)",
+            [(r[0], r[1], r[2], r[3]) for r in rows],
+        )
+        conn.execute("DROP TABLE feedback_old")
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
