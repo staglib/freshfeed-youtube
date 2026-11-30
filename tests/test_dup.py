@@ -232,3 +232,37 @@ class TestEnabledGate(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestRaritySource(unittest.TestCase):
+    """Rarity must be counted against the day's feed, not the whole pool.
+
+    Regression: with 2,400 candidates, "26.04" appeared 10 times and "rush" 51,
+    so the filter went blind to the exact repeats the owner reported.
+    """
+
+    def test_pool_rarity_hides_a_real_duplicate(self):
+        pool = [
+            f"Pop!_OS 26.04 build {i} notes" for i in range(12)
+        ] + ["Two settled subjects entirely elsewhere"]
+        index = dup.Index(pool)
+        a = "Pop!_OS 26.04 COSMIC Desktop | Amazing Updates"
+        b = "Pop!_OS 26.04 LTS Is Finally Here: Everything You Need To Know!"
+        # counted over the pool, 26.04 is not rare enough
+        self.assertIsNone(index.shared_named(a, b, 8))
+
+    def test_feed_rarity_finds_it(self):
+        pool = [f"Pop!_OS 26.04 build {i} notes" for i in range(12)]
+        index = dup.Index(pool)
+        served_df = {"26.04": 2, "pop!_os": 2}
+        a = "Pop!_OS 26.04 COSMIC Desktop | Amazing Updates"
+        b = "Pop!_OS 26.04 LTS Is Finally Here: Everything You Need To Know!"
+        self.assertEqual(index.shared_named(a, b, 8, served_df), "26.04")
+
+    def test_guard_uses_the_supplied_df(self):
+        pool = [f"Kingdom Rush 6 level {i} guide" for i in range(12)]
+        index = dup.Index(pool)
+        guard = dup.Guard(index, dup.Rules(), df={"rush": 3, "kingdom": 3})
+        guard.add("Kingdom Rush 6 Dwarven Culverin")
+        reason = guard.check("Kingdom Rush 6 Genesis Part 6: SUN RAY!!")
+        self.assertTrue(reason and reason.startswith("duplicate:"), reason)

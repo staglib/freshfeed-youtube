@@ -212,19 +212,28 @@ class Index:
                     out |= posts
         return out
 
-    def shared_named(self, a: str, b: str, max_df: int) -> str | None:
-        """The rarest *name* two titles share, if it is rare enough."""
+    def shared_named(self, a: str, b: str, max_df: int, df=None) -> str | None:
+        """The rarest *name* two titles share, if it is rare enough.
+
+        ``df`` overrides where rarity is counted from. Rarity must be measured
+        against the day's feed, not the whole candidate pool: a subject mentioned
+        by 10 of 2,400 candidates is still a duplicate when it appears twice in
+        today's 60.
+        """
+        counts = df if df is not None else self.df
         shared = named(a) & named(b)
         best: tuple[int, str] | None = None
         for tok in shared:
-            df = self.df.get(tok, 0)
-            if df == 0 or df > max_df:
+            df_count = counts.get(tok, 0)
+            if df_count == 0 or df_count > max_df:
                 continue
-            if best is None or df < best[0]:
-                best = (df, tok)
+            if best is None or df_count < best[0]:
+                best = (df_count, tok)
         return best[1] if best else None
 
-    def shared_content(self, a: str, b: str, max_df: int, min_df: int = 1) -> set[str]:
+    def shared_content(
+        self, a: str, b: str, max_df: int, min_df: int = 1, df=None
+    ) -> set[str]:
         """Tokens two titles share that behave like a genre, not like a phrase.
 
         ``min_df`` is what separates the two: a genre word ("cook", "scratch")
@@ -236,13 +245,14 @@ class Index:
         for tok in shared:
             if not _informative(tok):
                 continue
-            df = self.df.get(tok)
-            if df and min_df <= df <= max_df:
+            counts = df if df is not None else self.df
+            n = counts.get(tok)
+            if n and min_df <= n <= max_df:
                 out.add(tok)
         return out
 
-    def is_duplicate(self, a: str, b: str, rules: Rules) -> bool:
-        if self.shared_named(a, b, rules.dup_df_max) is None:
+    def is_duplicate(self, a: str, b: str, rules: Rules, df=None) -> bool:
+        if self.shared_named(a, b, rules.dup_df_max, df) is None:
             return False
         return (
             self.cosine(a, b) >= rules.cosine and trigram_jaccard(a, b) >= rules.trigram
@@ -259,15 +269,16 @@ class Guard:
     Only consulted when a slot is actually open, so it never runs over the pool.
     """
 
-    def __init__(self, index: Index, rules: Rules) -> None:
+    def __init__(self, index: Index, rules: Rules, df=None) -> None:
         self.index = index
         self.rules = rules
+        self.df = df
         self.titles: list[str] = []
 
     def check(self, title: str) -> str | None:
         thematic = 0
         for other in self.titles:
-            tok = self.index.shared_named(title, other, self.rules.dup_df_max)
+            tok = self.index.shared_named(title, other, self.rules.dup_df_max, self.df)
             if tok is not None and (
                 self.index.cosine(title, other) >= self.rules.cosine
                 and trigram_jaccard(title, other) >= self.rules.trigram
@@ -275,7 +286,8 @@ class Guard:
                 return f"duplicate:{tok}"
             if len(
                 self.index.shared_content(
-                    title, other, self.rules.theme_df_max, self.rules.theme_df_min
+                    title, other, self.rules.theme_df_max, self.rules.theme_df_min,
+                    self.df,
                 )
             ) >= (self.rules.theme_shared):
                 thematic += 1
@@ -292,6 +304,7 @@ def cross_day(
     candidates: list[str],
     rules: Rules,
     index: Index | None = None,
+    df=None,
 ) -> list[str | None]:
     """For each candidate, the recent served title it repeats (or None).
 
@@ -311,7 +324,7 @@ def cross_day(
             if j < offset:
                 continue
             other = idx.titles[j]
-            if idx.is_duplicate(title, other, rules):
+            if idx.is_duplicate(title, other, rules, df):
                 hit = other
                 break
         out.append(hit)

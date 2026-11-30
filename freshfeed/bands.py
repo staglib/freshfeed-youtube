@@ -281,19 +281,35 @@ def select(
                 (window,),
             )
         ]
+        # Rarity is counted against the feed (served window), not the whole
+        # candidate pool: a subject in 10 of 2,400 candidates is still a repeat
+        # when it shows up twice in today's list.
+        # With almost nothing served yet a feed-based count is noise, so fall
+        # back to the pool index until there is a real window (>= 10 titles).
+        served_df = (
+            dup.Index(served_titles).df if len(served_titles) >= 10 else None
+        )
         rules = dup.Rules(
             cosine=cfg.dup.cosine,
             trigram=cfg.dup.trigram,
             theme_cap=cfg.dup.theme_cap,
-        ).scaled(len(rows) + len(served_titles))
+            dup_df_max=max(3, round(0.05 * len(served_titles))),
+            theme_df_max=max(10, round(0.30 * len(served_titles))),
+        ).scaled(len(served_titles) + len(rows))
         dup_index = dup.Index([r.title for r in rows] + served_titles)
         hits = dup.cross_day(
-            served_titles, [r.title for r in rows], rules, index=dup_index
+            served_titles, [r.title for r in rows], rules, index=dup_index, df=served_df
         )
         dup_stats["cross_day"] = sum(1 for hit in hits if hit)
         if cfg.dup.enabled:
             rows = [r for r, hit in zip(rows, hits) if hit is None]
-        guard = dup.Guard(dup_index, rules)
+        guard = dup.Guard(dup_index, rules, df=served_df)
+        # A top-up runs selection again; without this the guard forgets what the
+        # earlier round already served and the same subject slips through twice.
+        for row in conn.execute(
+            "SELECT title FROM videos WHERE served_on = ?", (day,)
+        ):
+            guard.add(row["title"])
 
     supply = Counter(r.band for r in rows)
     q, short = allocate(
