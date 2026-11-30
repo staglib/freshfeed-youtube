@@ -215,6 +215,7 @@ desktop files. Nothing else depends on the location.
 
 ## Git
 
-Authorized 2026-11-29 by the owner. Private remote:
-`https://github.com/staglib/freshfeed-youtube` (branch `main`). Commit per stage with
-the verification result in the message; never commit a change that fails `verify`.
+Authorized 2026-11-29 by the owner; made public 2026-11-30 under the MIT License
+(`LICENSE`). Remote: `https://github.com/staglib/freshfeed-youtube` (branch `main`).
+Commit per stage with the verification result in the message; never commit a change
+that fails `verify`.
