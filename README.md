@@ -15,6 +15,7 @@ review rounds are `PHASE-2-PROPOSAL.md` (rev 4, signed off).
 - [BACKLOG.md](BACKLOG.md) — open work and Phase 3 items.
 - [SPEC.md](SPEC.md) — the behaviour the feed must have.
 - [DECISIONS.md](DECISIONS.md) — settled design questions and their reasons.
+- [CLOSEOUT-PHASE-3.md](CLOSEOUT-PHASE-3.md) — Phase 3 closeout, review rounds, rollback, limitations.
 - [CLOSEOUT-PHASE-2.md](CLOSEOUT-PHASE-2.md) — Phase 2 closeout and test evidence.
 - [PHASE-2-PROPOSAL.md](PHASE-2-PROPOSAL.md) — design and review rounds (rev 4, signed off).
 - [PHASE-3-PLAN.md](PHASE-3-PLAN.md) — page, duplicate gate, quality weight, language checks, and what the reviewers changed.
@@ -238,6 +239,12 @@ systemctl --user list-timers freshfeed.timer
 Undo with `systemctl --user disable --now freshfeed.timer`.
 
 ## Status
+
+**Phase 3 closed 2026-11-30.** 252 tests green, `verify` 10/10. See
+[`CLOSEOUT-PHASE-3.md`](CLOSEOUT-PHASE-3.md). It added click-to-play links and a
+thumbnail link, a duplicate/same-genre gate (enabled after a dark run), channel
+quality ordering with a measured-poor guard, a block-aware language check, and a
+local page for 👍/👎 plus tier-1 knobs.
 
 **Phase 2 closed 2026-11-30.** 144 tests green, `verify` 10/10. See
 `CLOSEOUT-PHASE-2.md` for the full record.

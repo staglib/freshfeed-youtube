@@ -30,6 +30,18 @@ Working name: `freshfeed` (provisional; rename freely)
 | §16 telemetry | Per-video `played_s`, `coverage_s`, `seeks`, `pauses`, completion via CDP; no fork of FreeTube |
 | §14 acceptance | Discovery floor is now a checked guarantee, not a hope |
 
+### Phase 3 (2026-11-30) — see `CLOSEOUT-PHASE-3.md`
+
+| Spec area | State |
+|---|---|
+| §7 schema | `feedback` (one current verdict per video), `config_audit`; `channels` gains quality inputs, `audio_lang`, `lang_mixed`; `videos` gains `duration_s` |
+| §8 pipeline | Selection refuses named-subject duplicates, caps a genre at 2/day, excludes channels whose latest verdict is 👎, and orders by channel quality (design A) |
+| §9 config | `[dup]`, `[quality]` added; `filters.verify_delay` and `block_cooldown_h`; tier-1 knobs can be overridden from the local page and are stored in `rules`, not in the file |
+| §10 outputs | `today.html` gains grid, filter/sort, durations, language, context, thumbs (when served locally) and click-to-play links |
+| §12 observability | Language lookups report `ok/failed/blocked`; a block sets a cooldown and one page warning; `dup-report` is the dry run for the gate |
+| §13 security | The local page is loopback-only with a per-database 0600 token; writes need a header, not a URL |
+| §14 acceptance | Duplicate suppression measured before it was enabled; enabling checked not to starve a 50-item day |
+
 ## 1. Problem
 
 YouTube's home and Up Next surfaces converge on the collaborative-filter cluster nearest

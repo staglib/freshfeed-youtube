@@ -3,6 +3,8 @@
 Not started. Ordered roughly by value, not by effort. Each entry says what it is,
 why it matters, and what must be true before it starts.
 
+Phase 3 closed 2026-11-30 — see [CLOSEOUT-PHASE-3.md](CLOSEOUT-PHASE-3.md).
+
 ## Open work
 
 - [x] Page: thumbnail is a link, one click autoplays (all three links), keyboard Enter follows the anchor

@@ -663,3 +663,16 @@ Checked before switching: a simulated fresh day still fills 50/50 with the gate
 on (66 cross-day repeats removed from supply, no same-day collisions in that
 draw), so enabling it cannot starve the feed on current supply. Turning it off
 again is one line, and `freshfeed dup-report` keeps working either way.
+
+## 2026-11-30 — Phase 3 closed
+
+Closeout written: `CLOSEOUT-PHASE-3.md`. It records what shipped (page links and
+autoplay, duplicate/theme gate, channel quality A, block-aware language checks,
+local 👍/👎 and knobs), the four owner decisions, what both review rounds changed,
+and the honest limitations — chiefly that channel quality is thinly measured and
+the language check is degraded because YouTube refuses this IP.
+
+Rollback is one line per feature; the phase is source-only, so `git revert` of
+`e4efbf1..929b901` restores Phase 2 behaviour. Nothing in this closeout rewrites an
+earlier record: `CLOSEOUT-PHASE-1.md`, `CLOSEOUT-PHASE-2.md` and the verification
+notes keep their original wording.
