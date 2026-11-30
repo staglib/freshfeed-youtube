@@ -74,6 +74,44 @@ allocated, which is the point of the whole project.
 - **Per-bucket minimums** (at least one item from every query family per day).
 - **Phone/TV delivery.**
 
+## FreeTube playback: what actually happened (2026-11-29)
+
+**FreeTube is not broken and does not need patching.** Stock v0.26.0 plays
+normally; verified by watching `6QjjgA-kzFc` for 776 s and again after the fix
+below (currentTime 3.8 -> 21.7 s, duration 504, readyState 4).
+
+The failure was transient and had two causes, both external:
+
+1. YouTube throttled the machine's IP after a day of heavy fetching (the
+   "blocked your IP" error). Playback broke mid-session, including a
+   "Reloading player according to SABR request" loop.
+2. The user switched to a US VPN. A bare `youtubei/v1/player` request from that
+   address returns `UNPLAYABLE` with 0 formats (PoToken gating applies to
+   unauthenticated clients), which is what produced the wrong diagnosis. The
+   app's own session carries visitorData/cookies from startup and is fine.
+
+**Mistakes made and reverted:** patching a user-level copy of `app.asar` to
+force the IOS client (it fetched 23 adaptive streams but FreeTube's parser left
+`basic_info` empty, so no player mounted), and setting `externalPlayer=true` to a
+shim that never fired. Both removed; settings reverted to stock. Lesson: verify
+the stock path before modifying the application, and never diagnose from a
+single failing moment.
+
+**Still true and useful:** `freshfeed play` (mpv + yt-dlp) remains a working
+alternative, and yt-dlp at `~/.local/bin/yt-dlp` is what makes it work.
+
+## Smaller items (already known, unscheduled)
+
+- **Undated discovery rows rank as "fresh".** `bands.Candidate.rank_key` is
+  `published_at or first_seen`, so a row whose age text did not parse sorts as if
+  published today and jumps its bucket. Fix: a separate lower tier for undated rows.
+- **In-app dismiss** — see Phase 3 option 2.
+- **FreeTube upstream telemetry hook** — replace the DevTools port with an opt-in POST
+  on pause/end (`PHASE-2-PROPOSAL.md` §12).
+- **Publish `watchlog`** as a standalone MIT sidecar, same section.
+- **Per-bucket minimums** (at least one item from every query family per day).
+- **Phone/TV delivery.**
+
 ## FreeTube in-app playback: PoToken / client switch (attempted 2026-11-29, unfinished)
 
 **Diagnosis (proven):** FreeTube 0.26.0's local API asks the **WEB** client, which YouTube now gates behind a PoToken. Same video, same IP, same minute:

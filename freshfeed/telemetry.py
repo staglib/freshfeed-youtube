@@ -441,7 +441,10 @@ def _run_daemon(cfg, conn) -> int:
             _attach_loop(cfg, conn, port)
         except (cdp.CDPError, OSError) as exc:
             log.info("disconnected: %s", exc)
-        # loop back to waiting for the port to reappear
+            # Back off before retrying.  Without this the daemon spins: a live
+            # FreeTube with no playing <video> makes every attach raise, which
+            # burned ~23% of a core for as long as the app was open.
+            time.sleep(wait)
 
 
 def _attach_loop(cfg, conn, port: int) -> None:

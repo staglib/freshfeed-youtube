@@ -785,14 +785,16 @@ def verify(
     matched = 0
     for s in sessions:
         vid = s["video_id"]
-        served = conn.execute(
-            "SELECT 1 FROM videos WHERE video_id = ? AND served_on IS NOT NULL",
-            (vid,),
+        # The sidecar records whatever is played in FreeTube, including videos
+        # from its own subscriptions feed.  What V9 guards is broken id parsing,
+        # so an id counts when it resolves to any video we know about — served
+        # or merely stored.
+        known = conn.execute(
+            "SELECT 1 FROM videos WHERE video_id = ? "
+            "UNION SELECT 1 FROM watched WHERE video_id = ? LIMIT 1",
+            (vid, vid),
         ).fetchone()
-        watched = conn.execute(
-            "SELECT 1 FROM watched WHERE video_id = ?", (vid,)
-        ).fetchone()
-        if served or watched:
+        if known:
             matched += 1
     match_rate = matched / len(sessions) if sessions else 1.0
     ok = attached and match_rate >= 0.80
