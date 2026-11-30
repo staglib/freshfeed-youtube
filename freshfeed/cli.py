@@ -342,37 +342,75 @@ def _merge_warnings(conn: sqlite3.Connection, day: str, warnings: list[str]) -> 
     db.set_rule(conn, key, json.dumps(merged))
 
 
-def _verify_served(conn: sqlite3.Connection, cfg: config.Config, day: str) -> int:
+def _verify_served(
+    conn: sqlite3.Connection, cfg: config.Config, day: str
+) -> tuple[int, bool]:
     """Resolve served items' real audio language with yt-dlp; drop disallowed.
 
     Titles cannot tell: Hindi and Polish channels publish English titles.
     Answers are cached in ``video_lang`` so a video is only fetched once; a
-    failed lookup is *not* cached, so it is retried on the next run. Returns how
-    many items were removed from the day.
+    failed lookup is *not* cached, so it is retried on the next run.
+
+    Two behaviours learned the hard way (2026-11-30): lookups are paced, and the
+    first explicit YouTube block stops the batch and sets a cooldown, because
+    grinding through 50 videos with a 65 s backoff each is what deepens the block.
+    Returns ``(dropped, blocked)``.
     """
     languages = cfg.filters.languages
     if not languages:
-        return 0
+        return 0, False
     if not lang.ytdlp_path():
         print(
             "warning:    yt-dlp not found; language filter uses titles only",
             file=sys.stderr,
         )
-        return 0
+        return 0, False
+
+    now = datetime.now(timezone.utc)
+    cooldown_until = None
+    stored = db.get_rule(conn, "lang_blocked_until")
+    if stored:
+        try:
+            cooldown_until = datetime.fromisoformat(stored)
+        except ValueError:
+            cooldown_until = None
+    if cooldown_until and now < cooldown_until:
+        note = (
+            "language check paused after a YouTube block "
+            f"(retries from {cooldown_until:%Y-%m-%d %H:%M} UTC)"
+        )
+        print(f"language   {note}", file=sys.stderr)
+        _merge_warnings(conn, day, [note])
+        conn.commit()
+        return 0, True
+
     rows = conn.execute(
-        "SELECT video_id, title FROM videos WHERE served_on = ?", (day,)
+        "SELECT video_id, title, channel_id FROM videos WHERE served_on = ?", (day,)
     ).fetchall()
     checked = dropped = 0
     for row in rows:
         known, code = db.video_lang(conn, row["video_id"])
         if not known:
-            meta = lang.detect_meta(row["video_id"], timeout=cfg.filters.ytdlp_timeout)
-            if meta is None:
+            if checked:
+                time.sleep(cfg.filters.verify_delay)
+            result = lang.detect(row["video_id"], timeout=cfg.filters.ytdlp_timeout)
+            if result.blocked:
+                until = now + timedelta(hours=cfg.filters.block_cooldown_h)
+                db.set_rule(conn, "lang_blocked_until", until.isoformat())
+                note = (
+                    "language check stopped: YouTube refused this IP; "
+                    f"retries from {until:%Y-%m-%d %H:%M} UTC"
+                )
+                print(f"language   {note}", file=sys.stderr)
+                _merge_warnings(conn, day, [note])
+                conn.commit()
+                return dropped, True
+            if not result.ok:
                 continue  # transient failure: retry next run, never cache it
-            raw, duration = meta
-            code = lang.normalize(raw)
+            code = lang.normalize(result.raw)
             db.set_video_lang(conn, row["video_id"], code)
-            db.set_video_duration(conn, row["video_id"], duration)
+            db.set_video_duration(conn, row["video_id"], result.duration)
+            db.set_channel_lang(conn, row["channel_id"], code)
             checked += 1
         if not select.allowed_row(conn, row["video_id"], row["title"], languages):
             conn.execute(
@@ -387,7 +425,7 @@ def _verify_served(conn: sqlite3.Connection, cfg: config.Config, day: str) -> in
     if checked or dropped:
         print(f"language   checked {checked}, dropped {dropped}")
     conn.commit()
-    return dropped
+    return dropped, False
 
 
 def cmd_run(args: argparse.Namespace) -> int:
@@ -598,7 +636,8 @@ def cmd_run(args: argparse.Namespace) -> int:
                 conn.commit()
         if not want_verify:
             break
-        if not _verify_served(conn, cfg, today):
+        _dropped, blocked = _verify_served(conn, cfg, today)
+        if blocked or not _dropped:
             break
 
     already = conn.execute(

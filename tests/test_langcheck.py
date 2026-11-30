@@ -32,7 +32,9 @@ class TestNormalize(unittest.TestCase):
 
 class TestVerifyServed(unittest.TestCase):
     def setUp(self):
-        self.cfg = config.Config(filters=config.FiltersConfig(languages=["en", "ar"]))
+        self.cfg = config.Config(
+            filters=config.FiltersConfig(languages=["en", "ar"], verify_delay=0)
+        )
         self.day = "2026-11-30"
 
     def test_drops_non_allowed_by_real_language(self):
@@ -50,9 +52,13 @@ class TestVerifyServed(unittest.TestCase):
             answers = {"vidHi": "hi", "vidPl": "pl", "vidEn": "en-US"}
             with patch.object(lang, "ytdlp_path", return_value="/usr/bin/yt-dlp"):
                 with patch.object(
-                    lang, "detect_meta", side_effect=lambda v, timeout=30: (answers[v], None)
+                    lang,
+                    "detect",
+                    side_effect=lambda v, timeout=30: lang.Lookup(
+                        lang.OK, answers[v], None
+                    ),
                 ):
-                    dropped = cli._verify_served(conn, self.cfg, self.day)
+                    dropped, _blocked = cli._verify_served(conn, self.cfg, self.day)
             self.assertEqual(dropped, 2)
             left = {
                 r["video_id"]
@@ -84,8 +90,10 @@ class TestVerifyServed(unittest.TestCase):
                 ],  # Polish diacritics
             )
             with patch.object(lang, "ytdlp_path", return_value="/usr/bin/yt-dlp"):
-                with patch.object(lang, "detect_meta", return_value=("NA", None)):
-                    dropped = cli._verify_served(conn, self.cfg, self.day)
+                with patch.object(
+                    lang, "detect", return_value=lang.Lookup(lang.OK, "NA", None)
+                ):
+                    dropped, _blocked = cli._verify_served(conn, self.cfg, self.day)
             # 'NA' -> strict title check: Polish letters are not English
             self.assertEqual(dropped, 1)
             self.assertEqual(db.video_lang(conn, "vidPl"), (True, ""))
@@ -97,8 +105,10 @@ class TestVerifyServed(unittest.TestCase):
         try:
             _seed(conn, self.day, [("vidOk", "Big O's")])
             with patch.object(lang, "ytdlp_path", return_value="/usr/bin/yt-dlp"):
-                with patch.object(lang, "detect_meta", return_value=("NA", None)):
-                    dropped = cli._verify_served(conn, self.cfg, self.day)
+                with patch.object(
+                    lang, "detect", return_value=lang.Lookup(lang.OK, "NA", None)
+                ):
+                    dropped, _blocked = cli._verify_served(conn, self.cfg, self.day)
             self.assertEqual(dropped, 0)
         finally:
             conn.close()
@@ -108,8 +118,10 @@ class TestVerifyServed(unittest.TestCase):
         try:
             _seed(conn, self.day, [("vidX", "Anything")])
             with patch.object(lang, "ytdlp_path", return_value="/usr/bin/yt-dlp"):
-                with patch.object(lang, "detect_meta", return_value=None):
-                    dropped = cli._verify_served(conn, self.cfg, self.day)
+                with patch.object(
+                    lang, "detect", return_value=lang.Lookup(lang.FAILED)
+                ):
+                    dropped, _blocked = cli._verify_served(conn, self.cfg, self.day)
             self.assertEqual(dropped, 0)
             self.assertEqual(db.video_lang(conn, "vidX"), (False, ""))
         finally:
@@ -121,8 +133,8 @@ class TestVerifyServed(unittest.TestCase):
             _seed(conn, self.day, [("vidHi", "Some title")])
             db.set_video_lang(conn, "vidHi", "hi")
             with patch.object(lang, "ytdlp_path", return_value="/usr/bin/yt-dlp"):
-                with patch.object(lang, "detect_meta") as detect:
-                    dropped = cli._verify_served(conn, self.cfg, self.day)
+                with patch.object(lang, "detect") as detect:
+                    dropped, _blocked = cli._verify_served(conn, self.cfg, self.day)
             detect.assert_not_called()
             self.assertEqual(dropped, 1)
         finally:
@@ -133,8 +145,10 @@ class TestVerifyServed(unittest.TestCase):
         try:
             _seed(conn, self.day, [("vidHi", "x")])
             cfg = config.Config()  # empty allow-list
-            with patch.object(lang, "detect_meta") as detect:
-                self.assertEqual(cli._verify_served(conn, cfg, self.day), 0)
+            with patch.object(lang, "detect") as detect:
+                self.assertEqual(
+                    cli._verify_served(conn, cfg, self.day), (0, False)
+                )
             detect.assert_not_called()
         finally:
             conn.close()
@@ -225,7 +239,9 @@ class TestVerifyStoresDuration(unittest.TestCase):
             _seed(conn, "2026-11-30", [("vidEn", "How to Fix a Leak")])
             cfg = config.Config(filters=config.FiltersConfig(languages=["en"]))
             with patch.object(lang, "ytdlp_path", return_value="/usr/bin/yt-dlp"):
-                with patch.object(lang, "detect_meta", return_value=("en-US", 754)):
+                with patch.object(
+                    lang, "detect", return_value=lang.Lookup(lang.OK, "en-US", 754)
+                ):
                     cli._verify_served(conn, cfg, "2026-11-30")
             row = conn.execute(
                 "SELECT duration_s FROM videos WHERE video_id='vidEn'"
@@ -263,3 +279,97 @@ class TestDetectMetaFailures(unittest.TestCase):
                 args=[], returncode=0, stdout=f"en|{raw}\n", stderr=""
             )
             self.assertEqual(self._call(return_value=done), ("en", None), raw)
+
+
+class TestBlockHandling(unittest.TestCase):
+    """A refusal is not "no answer": it stops the batch and sets a cooldown."""
+
+    def setUp(self):
+        self.cfg = config.Config(
+            filters=config.FiltersConfig(languages=["en", "ar"], verify_delay=0)
+        )
+        self.day = "2026-11-30"
+
+    def test_block_stops_the_batch_and_sets_a_cooldown(self):
+        conn = _conn()
+        try:
+            _seed(conn, self.day, [("vidA", "One"), ("vidB", "Two"), ("vidC", "Three")])
+            answers = iter(
+                [lang.Lookup(lang.OK, "en-US", 60), lang.Lookup(lang.BLOCKED)]
+            )
+            with patch.object(lang, "ytdlp_path", return_value="/usr/bin/yt-dlp"):
+                with patch.object(lang, "detect", side_effect=lambda *a, **k: next(answers)):
+                    dropped, blocked = cli._verify_served(conn, self.cfg, self.day)
+            self.assertTrue(blocked)
+            self.assertEqual(dropped, 0)
+            # only the successful lookup was cached; the blocked one was not
+            cached = conn.execute("SELECT COUNT(*) FROM video_lang").fetchone()[0]
+            self.assertEqual(cached, 1)
+            self.assertIsNotNone(db.get_rule(conn, "lang_blocked_until"))
+        finally:
+            conn.close()
+
+    def test_cooldown_skips_lookups_entirely(self):
+        conn = _conn()
+        try:
+            _seed(conn, self.day, [("vidA", "One")])
+            db.set_rule(conn, "lang_blocked_until", "2999-01-01T00:00:00+00:00")
+            with patch.object(lang, "detect") as detect:
+                dropped, blocked = cli._verify_served(conn, self.cfg, self.day)
+            self.assertEqual((dropped, blocked), (0, True))
+            detect.assert_not_called()
+        finally:
+            conn.close()
+
+    def test_timeout_is_not_a_block(self):
+        conn = _conn()
+        try:
+            _seed(conn, self.day, [("vidA", "One"), ("vidB", "Two")])
+            with patch.object(
+                lang, "detect", return_value=lang.Lookup(lang.FAILED)
+            ) as detect:
+                dropped, blocked = cli._verify_served(conn, self.cfg, self.day)
+            self.assertFalse(blocked)
+            self.assertEqual(detect.call_count, 2)
+            self.assertIsNone(db.get_rule(conn, "lang_blocked_until"))
+        finally:
+            conn.close()
+
+
+class TestChannelPrior(unittest.TestCase):
+    def test_channel_prior_fills_in_when_the_video_has_no_answer(self):
+        conn = _conn()
+        try:
+            _seed(conn, "2026-11-30", [("vidA", "Some English Looking Title")])
+            db.set_channel_lang(conn, "UCvidA", "hi")
+            self.assertFalse(
+                select.allowed_row(
+                    conn, "vidA", "Some English Looking Title", ["en"], "UCvidA"
+                )
+            )
+        finally:
+            conn.close()
+
+    def test_contradicting_video_marks_the_channel_mixed(self):
+        conn = _conn()
+        try:
+            _seed(conn, "2026-11-30", [("vidA", "Title")])
+            db.set_channel_lang(conn, "UCvidA", "hi")
+            db.set_channel_lang(conn, "UCvidA", "en")
+            code, mixed = db.channel_lang(conn, "UCvidA")
+            self.assertEqual(code, "hi")
+            self.assertTrue(mixed)
+            # a mixed channel supplies no prior, so the title decides again
+            self.assertTrue(select.allowed_row(conn, "vidA", "Title", ["en"], "UCvidA"))
+        finally:
+            conn.close()
+
+    def test_video_answer_beats_the_channel_prior(self):
+        conn = _conn()
+        try:
+            _seed(conn, "2026-11-30", [("vidA", "Title")])
+            db.set_channel_lang(conn, "UCvidA", "hi")
+            db.set_video_lang(conn, "vidA", "en")
+            self.assertTrue(select.allowed_row(conn, "vidA", "Title", ["en"], "UCvidA"))
+        finally:
+            conn.close()

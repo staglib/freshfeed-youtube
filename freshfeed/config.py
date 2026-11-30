@@ -64,6 +64,10 @@ class FiltersConfig:
     # Polish channels frequently publish English titles.
     verify_with_ytdlp: bool = True
     ytdlp_timeout: int = 30
+    # Paced lookups plus a cooldown after an explicit block: a burst of 50
+    # unpaced calls is what got this IP throttled on 2026-11-30.
+    verify_delay: float = 2.0
+    block_cooldown_h: float = 6.0
 
 
 @dataclass
@@ -166,6 +170,9 @@ lookback_days = 90
 languages = []
 verify_with_ytdlp = true
 ytdlp_timeout = 30
+# Paced, and stopped for block_cooldown_h after YouTube refuses this IP.
+verify_delay = 2.0
+block_cooldown_h = 6.0
 
 [collect]
 max_channels_per_run = 150
@@ -370,6 +377,8 @@ def load(path: str | None = None) -> Config:
             languages=[str(x).lower() for x in filters_raw.get("languages", [])],
             verify_with_ytdlp=bool(filters_raw.get("verify_with_ytdlp", True)),
             ytdlp_timeout=int(filters_raw.get("ytdlp_timeout", 30)),
+            verify_delay=float(filters_raw.get("verify_delay", 2.0)),
+            block_cooldown_h=float(filters_raw.get("block_cooldown_h", 6.0)),
         ),
         quality=QualityConfig(
             enabled=bool(quality_raw.get("enabled", True)),

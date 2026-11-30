@@ -160,6 +160,23 @@ probability), and the channel's **imported Takeout history** — labelled as imp
 because the feed no longer tracks live watches. Durations come free: the language check
 already calls yt-dlp once per video, and the same call now prints `%(duration)s`.
 
+### Language verification
+
+Each served item's audio language is checked with yt-dlp (cached in
+`video_lang`), because a title cannot tell — Hindi and Polish channels publish
+English titles. Three behaviours keep that from making things worse:
+
+- lookups are **paced** (`filters.verify_delay`, default 2 s);
+- the first explicit YouTube refusal ("Sign in to confirm you're not a bot")
+  **stops the batch** and sets a cooldown (`filters.block_cooldown_h`, default
+  6 h). A timeout is *not* a refusal and never abandons the day's checks;
+- a channel's first verified language becomes a **prior** that fills in when a
+  video has no answer of its own. A contradicting video marks the channel `mixed`
+  and the prior stops applying, so bilingual channels cannot hide a video.
+
+A block or an active cooldown puts one line on the page saying the language check
+is degraded, rather than silently letting titles decide.
+
 ### Channel quality
 
 Each served channel carries a quality score built from what can actually be

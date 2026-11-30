@@ -158,6 +158,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
         ("age_days", "INTEGER"),
         ("age_source", "TEXT"),
         ("quality_at", "TEXT"),
+        ("audio_lang", "TEXT"),
+        ("lang_mixed", "INTEGER DEFAULT 0"),
     ):
         if name not in ccols:
             conn.execute(f"ALTER TABLE channels ADD COLUMN {name} {decl}")
@@ -512,3 +514,33 @@ def set_channel_quality(
             channel_id,
         ),
     )
+
+
+def channel_lang(conn: sqlite3.Connection, channel_id: str) -> tuple[str, bool]:
+    """(audio language seen for this channel, whether it is mixed).
+
+    A channel prior is only a shortcut: it fills in when a video has no answer of
+    its own, and a contradicting video marks the channel mixed so the prior stops
+    being used. It never overrides a per-video answer.
+    """
+    row = conn.execute(
+        "SELECT audio_lang, lang_mixed FROM channels WHERE channel_id = ?",
+        (channel_id,),
+    ).fetchone()
+    if row is None:
+        return "", False
+    return (row["audio_lang"] or ""), bool(row["lang_mixed"])
+
+
+def set_channel_lang(conn: sqlite3.Connection, channel_id: str, code: str) -> None:
+    """Record a verified language as the channel prior, or mark it mixed."""
+    prior, _mixed = channel_lang(conn, channel_id)
+    if not prior:
+        conn.execute(
+            "UPDATE channels SET audio_lang = ?, lang_mixed = 0 WHERE channel_id = ?",
+            (code, channel_id),
+        )
+    elif code and code != prior:
+        conn.execute(
+            "UPDATE channels SET lang_mixed = 1 WHERE channel_id = ?", (channel_id,)
+        )

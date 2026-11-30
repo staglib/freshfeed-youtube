@@ -602,3 +602,28 @@ of Heroes 3" vs "Heroes 3"), which is why the threshold is the owner's call.
 
 The gate is separate from `corpus.tokenize` on purpose: changing the corpus
 tokeniser would move affinity, band thresholds and generated queries at once.
+
+## 2026-11-30 — Language verification: paced, block-aware, channel-prior
+
+The IP block exposed a design flaw: `detect_meta` collapsed *every* failure to
+`None`, so a refusal ("Sign in to confirm you're not a bot") was indistinguishable
+from a timeout. A batch could not react to a block, and nothing recorded that the
+day ran degraded.
+
+- **Typed result.** `lang.detect` returns `Lookup(status, raw, duration)` with
+  `ok` / `failed` / `blocked`. `detect_meta` stays as a compatibility wrapper.
+  Only `ok` is cached; `failed` is retried next run; `blocked` stops the batch.
+- **Stop, don't grind.** The first explicit block ends verification and stores
+  `lang_blocked_until` (default `filters.block_cooldown_h = 6`). Later runs skip
+  lookups until then and say so. The earlier behaviour — 3 retries with 5/15/45 s
+  backoff per video — is exactly what makes a throttle worse.
+- **Timeout is not a block.** A transient failure must never abandon the day's
+  verification.
+- **Paced.** `filters.verify_delay` (default 2 s) between lookups. The 50-video
+  backfill with no delay is what triggered the block in the first place.
+- **Channel prior, never authority.** A verified video answer always wins. A
+  channel's first verified language fills in only when a video has no answer of
+  its own. A contradicting video marks the channel `mixed` and the prior stops
+  being used, so a bilingual channel cannot hide a video behind one language.
+- **Visible.** A block or a cooldown writes one warning on the page ("language
+  check paused after a YouTube block …"), not one per item.

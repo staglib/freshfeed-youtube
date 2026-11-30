@@ -83,7 +83,7 @@ def candidates(
     languages = cfg.filters.languages
     if languages:
         rows = [
-            r for r in rows if allowed_row(conn, r["video_id"], r["title"], languages)
+            r for r in rows if allowed_row(conn, r["video_id"], r["title"], languages, r["channel_id"])
         ]
     return rows
 
@@ -169,11 +169,19 @@ def select(
     return result
 
 
-def allowed_row(conn: sqlite3.Connection, video_id: str, title: str, languages) -> bool:
+def allowed_row(
+    conn: sqlite3.Connection,
+    video_id: str,
+    title: str,
+    languages,
+    channel_id: str | None = None,
+) -> bool:
     """Language gate for one video.
 
-    A cached yt-dlp answer wins; the title heuristic is the fallback when the
-    video has not been resolved or YouTube reported no language (``NA``).
+    Precedence: the video's own cached answer, then a channel prior (a shortcut
+    that fills in when the video has no answer), then the title heuristic. A
+    channel marked mixed never supplies a prior, so a bilingual channel cannot
+    hide a video behind one of its languages.
     """
     if not languages:
         return True
@@ -183,6 +191,10 @@ def allowed_row(conn: sqlite3.Connection, video_id: str, title: str, languages) 
             return code in languages
         # YouTube reported no language: judge the title strictly.
         return lang.allowed(title, languages, strict=True)
+    if channel_id:
+        prior, mixed = db.channel_lang(conn, channel_id)
+        if prior and not mixed:
+            return prior in languages
     return lang.allowed(title, languages)
 
 
@@ -228,7 +240,7 @@ def picks_for_day(conn: sqlite3.Connection, day: str, languages=None) -> list[Pi
     ).fetchall()
     if languages:
         rows = [
-            r for r in rows if allowed_row(conn, r["video_id"], r["title"], languages)
+            r for r in rows if allowed_row(conn, r["video_id"], r["title"], languages, r["channel_id"])
         ]
     return order_for_display(
         [

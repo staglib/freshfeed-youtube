@@ -200,7 +200,9 @@ def candidates(
     out = []
     languages = cfg.filters.languages
     for r in rows:
-        if languages and not _allowed_row(conn, r["video_id"], r["title"], languages):
+        if languages and not _allowed_row(
+            conn, r["video_id"], r["title"], languages, r["channel_id"]
+        ):
             continue
         out.append(
             Candidate(

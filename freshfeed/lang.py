@@ -26,6 +26,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 
 # Arabic script blocks (base + supplement + extended + presentation forms).
@@ -197,16 +198,92 @@ def ytdlp_path() -> str | None:
     return None
 
 
-def detect_meta(video_id: str, timeout: int = 30) -> tuple[str, int | None] | None:
-    """``(raw language, duration seconds)`` from one yt-dlp call.
+# The three states a lookup can end in. "failed" is transient and must not be
+# cached; "blocked" means YouTube refused this IP and the batch should stop.
+OK, FAILED, BLOCKED = "ok", "failed", "blocked"
 
-    Both fields come from the same ``--print``, so resolving the audio language
-    also yields the length at no extra request. Returns ``None`` when the lookup
-    itself failed (so the caller can retry rather than cache a failure).
+_BLOCK_MARKERS = (
+    "sign in to confirm",
+    "not a bot",
+    "confirm you\u2019re not a bot",
+)
+
+
+@dataclass
+class Lookup:
+    status: str = FAILED
+    raw: str = ""
+    duration: int | None = None
+
+    @property
+    def ok(self) -> bool:
+        return self.status == OK
+
+    @property
+    def blocked(self) -> bool:
+        return self.status == BLOCKED
+
+
+def _is_blocked(text: str) -> bool:
+    low = (text or "").lower()
+    return any(marker in low for marker in _BLOCK_MARKERS)
+
+
+def detect(video_id: str, timeout: int = 30) -> Lookup:
+    """Resolve audio language + duration, with the failure distinguished.
+
+    ``Lookup(status=BLOCKED)`` is what lets a batch stop on the first refusal
+    instead of pretending each video simply had no answer.
     """
     exe = ytdlp_path()
     if not exe:
+        return Lookup(FAILED)
+    url = f"https://www.youtube.com/watch?v={video_id}"
+    try:
+        proc = subprocess.run(
+            [
+                exe,
+                "--skip-download",
+                "--no-warnings",
+                "--print",
+                "%(language)s|%(duration)s",
+                url,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return Lookup(FAILED)
+    if proc.returncode != 0:
+        combined = (proc.stdout or "") + "\n" + (proc.stderr or "")
+        if _is_blocked(combined):
+            return Lookup(BLOCKED)
+        return Lookup(FAILED)
+    lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
+    if not lines:
+        return Lookup(FAILED)
+    language, _, raw_duration = lines[0].partition("|")
+    duration: int | None = None
+    try:
+        seconds = float(raw_duration.strip())
+        if 0 < seconds < 10_000_000:
+            duration = int(round(seconds))
+    except ValueError:
+        pass
+    return Lookup(OK, language.strip(), duration)
+
+
+def detect_meta(video_id: str, timeout: int = 30) -> tuple[str, int | None] | None:
+    """``(raw language, duration seconds)`` or ``None`` when the lookup failed.
+
+    Thin compatibility wrapper over :func:`detect`; callers that need to tell a
+    block from a transient failure use ``detect`` directly.
+    """
+    result = detect(video_id, timeout)
+    if not result.ok:
         return None
+    return result.raw, result.duration
     url = f"https://www.youtube.com/watch?v={video_id}"
     try:
         proc = subprocess.run(
