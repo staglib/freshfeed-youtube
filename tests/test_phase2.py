@@ -752,23 +752,84 @@ class TestMaxPerChannel(unittest.TestCase):
 
 
 class TestVerifyTolerance(unittest.TestCase):
-    """A manual --more top-up must not make verify cry wolf."""
+    """A deliberate stop must not be reported as a source failure.
+
+    These call ``cli.verify`` itself. The previous version copied verify's SQL
+    into the test body, so it could not fail when verify regressed
+    (2026-12-01 audit).
+    """
+
+    def _source_errors(self, conn):
+        rows = cli.verify(conn, make_cfg(), now=datetime.now(timezone.utc))
+        return {name: (ok, detail) for name, ok, detail in rows}[
+            "source errors in last 24h"
+        ]
+
+    def _run(self, conn, error, kind=None):
+        conn.execute(
+            "INSERT INTO runs (ts, source, fetched, kept, error, error_kind) "
+            "VALUES (?,?,?,?,?,?)",
+            (datetime.now(timezone.utc).isoformat(), "discover", 1, 0, error, kind),
+        )
+        conn.commit()
 
     def test_budget_stop_is_not_a_source_error(self):
         conn = db.connect(":memory:")
         db.init(conn)
-        ts = datetime.now(timezone.utc).isoformat()
-        conn.execute(
-            "INSERT INTO runs (ts, source, fetched, kept, error) VALUES (?,?,?,?,?)",
-            (ts, "discover", 1, 0, "daily request budget reached (250/250)"),
+        try:
+            self._run(conn, "daily request budget reached (250/250)", "budget")
+            ok, detail = self._source_errors(conn)
+            self.assertTrue(ok, detail)
+        finally:
+            conn.close()
+
+    def test_a_real_failure_still_fails(self):
+        conn = db.connect(":memory:")
+        db.init(conn)
+        try:
+            self._run(conn, "3 buckets failed: linux:TimeoutError")
+            ok, detail = self._source_errors(conn)
+            self.assertFalse(ok, detail)
+        finally:
+            conn.close()
+
+    def test_real_failure_beside_a_budget_stop_is_not_excused(self):
+        """The masking case: ONE row that mentions both causes.
+
+        This is the shape the old writer produced by joining every cause into a
+        single string. A text filter on "budget" excused the whole row, real
+        failure included, so this test fails if verify goes back to matching
+        text.
+        """
+        conn = db.connect(":memory:")
+        db.init(conn)
+        try:
+            self._run(
+                conn,
+                "2 buckets failed: linux:TimeoutError, daily request budget "
+                "reached (250/250)",
+            )
+            ok, detail = self._source_errors(conn)
+            self.assertFalse(ok, detail)
+        finally:
+            conn.close()
+
+
+class TestBudgetSplit(unittest.TestCase):
+    def test_split_is_case_insensitive_on_the_real_exception_names(self):
+        real, stops = cli._split_budget_stops(
+            ["linux:DailyBudgetExhausted", "games:BudgetExhausted", "x:TimeoutError"]
         )
-        conn.commit()
-        since = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
-        failed = conn.execute(
-            "SELECT COUNT(*) FROM runs WHERE error IS NOT NULL AND ts >= ? "
-            "AND error NOT LIKE '%budget%' "
-            "AND error NOT LIKE '%DailyBudgetExhausted%'",
-            (since,),
-        ).fetchone()[0]
-        conn.close()
-        self.assertEqual(failed, 0)
+        self.assertEqual(real, ["x:TimeoutError"])
+        self.assertEqual(len(stops), 2)
+
+    def test_split_separates_stops_from_failures(self):
+        real, stops = cli._split_budget_stops(
+            [
+                "linux:TimeoutError",
+                "daily request budget reached (250/250)",
+                "games: request budget reached",
+            ]
+        )
+        self.assertEqual(real, ["linux:TimeoutError"])
+        self.assertEqual(len(stops), 2)
