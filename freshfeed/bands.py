@@ -196,10 +196,11 @@ def candidates(
            AND NOT EXISTS (SELECT 1 FROM dismissed d WHERE d.video_id = v.video_id)
 
            AND NOT EXISTS (SELECT 1 FROM videos s
-                            WHERE s.channel_id = v.channel_id AND s.served_on = ?)
+                            WHERE s.channel_id = v.channel_id AND s.served_on = ?
+                            GROUP BY s.channel_id HAVING COUNT(*) >= ?)
            AND (v.published_at >= ? OR (v.published_at IS NULL AND v.first_seen >= ?))
         """,
-        (day, cutoff, cutoff),
+        (day, max(1, cfg.max_per_channel), cutoff, cutoff),
     ).fetchall()
     muted = db.muted_channels(conn, cfg.feedback.mute_after)
     out = []
@@ -347,7 +348,15 @@ def select(
 
     used = {"depth": 0, "adjacent": 0, "novel": 0}
     accepted: list[Candidate] = []
-    per_channel: Counter[str] = Counter()
+    # Seed with what earlier rounds already served today. Without it a top-up
+    # round sees an empty counter and can hand the same channel its full cap a
+    # second time (caught by the across-rounds test).
+    per_channel: Counter[str] = Counter(
+        r["channel_id"]
+        for r in conn.execute(
+            "SELECT channel_id FROM videos WHERE served_on = ?", (day,)
+        )
+    )
     pool_a_used = 0
     bands_map: dict[str, str] = {}
     affinities: dict[str, float] = {}

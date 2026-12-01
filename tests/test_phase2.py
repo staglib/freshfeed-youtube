@@ -742,6 +742,46 @@ class TestMaxPerChannel(unittest.TestCase):
         self.assertEqual(len(sel.items), 4)
         self.assertEqual(per, {"UC1": 2, "UC2": 2})
 
+    def _channel_with_three(self, cid="UC1"):
+        add_channel(self.conn, cid)
+        for i in range(3):
+            add_video(
+                self.conn,
+                f"{cid}v{i}",
+                cid,
+                title=f"{cid} item {i}",
+                published=_iso(1),
+                affinity=1.0,
+            )
+
+    def test_cap_is_honoured_across_top_up_rounds(self):
+        """Round 1 served one; a top-up round may still take a second."""
+        self._channel_with_three()
+        self.conn.execute(
+            "UPDATE videos SET served_on = ? WHERE video_id = 'UC1v0'", (DAY,)
+        )
+        self.conn.commit()
+        cfg = config.Config(
+            target_items=2,
+            max_per_channel=2,
+            bands=config.BandsConfig(discovery_floor=0),
+        )
+        sel = bands.select(self.conn, cfg, _DummyCorpus(), now=NOW, day=DAY)
+        self.assertEqual(len(sel.items), 1)
+        self.assertEqual(sel.items[0].channel_id, "UC1")
+
+    def test_default_cap_still_blocks_a_second_round(self):
+        self._channel_with_three()
+        self.conn.execute(
+            "UPDATE videos SET served_on = ? WHERE video_id = 'UC1v0'", (DAY,)
+        )
+        self.conn.commit()
+        cfg = config.Config(
+            target_items=2, bands=config.BandsConfig(discovery_floor=0)
+        )
+        sel = bands.select(self.conn, cfg, _DummyCorpus(), now=NOW, day=DAY)
+        self.assertEqual(sel.items, [])
+
     def test_default_is_still_one(self):
         add_channel(self.conn, "UC1")
         for i in range(3):
