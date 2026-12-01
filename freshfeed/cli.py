@@ -1559,11 +1559,16 @@ def cmd_dup_report(args: argparse.Namespace) -> int:
         print(f"not enough served titles in the last {args.days} days ({len(titles)})")
         return 0
 
+    # The report analyses the served window, so it must apply the same
+    # feed-calibrated cut-offs the selector applies to that window.
+    feed_dup_max, feed_theme_max = dup.feed_cutoffs(len(titles))
     rules = dup.Rules(
         cosine=cfg.dup.cosine,
         trigram=cfg.dup.trigram,
         theme_cap=cfg.dup.theme_cap,
-    ).scaled(len(titles))
+    ).scaled(
+        len(titles), dup_df_max=feed_dup_max, theme_df_max=feed_theme_max
+    )
     pairs = dup.find_pairs(titles, rules)
     dups = [p for p in pairs if p[0] == "duplicate"]
     themes = [p for p in pairs if p[0] == "theme"]

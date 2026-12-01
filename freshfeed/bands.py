@@ -294,14 +294,15 @@ def select(
         # compared against. Rarity is counted over the feed, so the cut-offs are
         # a fraction of the feed: passing them to scaled() and letting it
         # recompute pool ratios discarded them entirely (2026-12-01 audit).
+        feed_dup_max, feed_theme_max = dup.feed_cutoffs(len(served_titles))
         rules = dup.Rules(
             cosine=cfg.dup.cosine,
             trigram=cfg.dup.trigram,
             theme_cap=cfg.dup.theme_cap,
         ).scaled(
             len(served_titles) + len(rows),
-            dup_df_max=max(3, round(0.05 * len(served_titles))),
-            theme_df_max=max(10, round(0.30 * len(served_titles))),
+            dup_df_max=feed_dup_max,
+            theme_df_max=feed_theme_max,
         )
         dup_index = dup.Index([r.title for r in rows] + served_titles)
         hits = dup.cross_day(

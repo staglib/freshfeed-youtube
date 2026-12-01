@@ -181,6 +181,16 @@ class Rules:
         )
 
 
+def feed_cutoffs(n_titles: int) -> tuple[int, int]:
+    """Cut-offs for a df counted over the served feed.
+
+    One definition, used by the selector and by `dup-report`. When rarity moved
+    from the pool to the feed these two drifted apart: the report printed the
+    pool ratio while the engine applied the feed one (2026-12-01).
+    """
+    return max(3, round(0.05 * n_titles)), max(10, round(0.30 * n_titles))
+
+
 class Index:
     """Titles, IDF vectors, and postings so a pair is never compared blindly."""
 
