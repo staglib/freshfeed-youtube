@@ -91,7 +91,8 @@ CREATE TABLE IF NOT EXISTS runs (
   source  TEXT NOT NULL,
   fetched INTEGER,
   kept    INTEGER,
-  error   TEXT
+  error   TEXT,
+  error_kind TEXT
 );
 
 CREATE TABLE IF NOT EXISTS watch_sessions (
@@ -182,6 +183,16 @@ def _migrate(conn: sqlite3.Connection) -> None:
     ):
         if name not in ccols:
             conn.execute(f"ALTER TABLE channels ADD COLUMN {name} {decl}")
+    rcols = {row["name"] for row in conn.execute("PRAGMA table_info(runs)")}
+    if "error_kind" not in rcols:
+        conn.execute("ALTER TABLE runs ADD COLUMN error_kind TEXT")
+        # Freeze the old string heuristic once: historical rows keep the
+        # treatment they were reported under, and nothing after this migration
+        # relies on the text of an error message.
+        conn.execute(
+            "UPDATE runs SET error_kind = 'budget' "
+            "WHERE error IS NOT NULL AND lower(error) LIKE '%budget%'"
+        )
     _rebuild_feedback(conn)
     wcols = {row["name"] for row in conn.execute("PRAGMA table_info(watched)")}
     if "title" not in wcols:
@@ -397,10 +408,19 @@ def log_run(
     fetched: int = 0,
     kept: int = 0,
     error: str | None = None,
+    error_kind: str | None = None,
 ) -> None:
+    """Record one source run.
+
+    ``error_kind`` names a stop that is not a failure ("budget"). Readers must
+    switch on it rather than on the text of ``error``: one report used to be
+    built by joining several causes into a single string, so a substring match
+    could hide a real failure logged beside a deliberate stop.
+    """
     conn.execute(
-        "INSERT INTO runs (ts, source, fetched, kept, error) VALUES (?, ?, ?, ?, ?)",
-        (utcnow(), source, fetched, kept, error),
+        "INSERT INTO runs (ts, source, fetched, kept, error, error_kind) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (utcnow(), source, fetched, kept, error, error_kind),
     )
 
 

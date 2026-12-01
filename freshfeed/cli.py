@@ -273,14 +273,16 @@ def _ingest_discovery(
         """,
         (cutoff,),
     )
+    real, stops = _split_budget_stops(errors)
     db.log_run(
         conn,
         "discover",
         len(found),
         kept,
         None
-        if not errors
-        else f"{len(errors)} buckets failed: {', '.join(errors[:4])}",
+        if not real
+        else f"{len(real)} buckets failed: {', '.join(real[:4])}",
+        error_kind="budget" if stops and not real else None,
     )
     return len(found), kept, errors
 
@@ -342,6 +344,18 @@ def _merge_warnings(conn: sqlite3.Connection, day: str, warnings: list[str]) -> 
     merged = [w for w in stored if kind(w) not in replaced]
     merged += [w for w in warnings if w not in merged]
     db.set_rule(conn, key, json.dumps(merged))
+
+
+def _split_budget_stops(errors: list[str]) -> tuple[list[str], list[str]]:
+    """Separate deliberate budget stops from real source failures.
+
+    The split has to happen where the list is still a list. Once the causes are
+    joined into one string, a substring test cannot tell "a real timeout plus a
+    budget stop" from "only a budget stop", and the whole run is excused.
+    """
+    stops = [e for e in errors if "budget" in e.lower()]
+    real = [e for e in errors if "budget" not in e.lower()]
+    return real, stops
 
 
 def _verify_served(
@@ -493,12 +507,16 @@ def cmd_run(args: argparse.Namespace) -> int:
                 f"{', '.join(result.errors[:4])}",
                 file=sys.stderr,
             )
+            real, stops = _split_budget_stops(result.errors)
             db.log_run(
                 conn,
                 "expand",
                 result.fetched,
                 result.kept,
-                f"{len(result.errors)} failed: {', '.join(result.errors[:4])}",
+                None
+                if not real
+                else f"{len(real)} failed: {', '.join(real[:4])}",
+                error_kind="budget" if stops and not real else None,
             )
     if args.no_fetch:
         print(f"skip fetch (--no-fetch): {len(targets)} channels would be polled")
@@ -552,27 +570,46 @@ def cmd_run(args: argparse.Namespace) -> int:
             time.sleep(cfg.request_delay + random.uniform(0, cfg.request_delay / 2))
 
         if daily_cut:
-            db.log_run(conn, "rss", fetched, kept, failures[-1])
-            print(
-                f"info: {failures[-1]}; fetching resumes tomorrow.",
-                file=sys.stderr,
-            )
-        elif rate_limited:
-            db.log_run(conn, "rss", fetched, kept, "rate limited: stopped early")
-            print(
-                "warning: YouTube started throttling this IP; stopped polling. "
-                "Lower request_delay or wait before the next run.",
-                file=sys.stderr,
-            )
-        else:
+            real, _stops = _split_budget_stops(failures)
             db.log_run(
                 conn,
                 "rss",
                 fetched,
                 kept,
                 None
-                if errors == 0
-                else f"{errors} channels failed: {', '.join(failures[:5])}",
+                if not real
+                else f"{len(real)} channels failed: {', '.join(real[:5])}",
+                error_kind="budget" if not real else None,
+            )
+            print(
+                f"info: {failures[-1]}; fetching resumes tomorrow.",
+                file=sys.stderr,
+            )
+        elif rate_limited:
+            db.log_run(
+                conn,
+                "rss",
+                fetched,
+                kept,
+                "rate limited: stopped early",
+                error_kind="rate_limit",
+            )
+            print(
+                "warning: YouTube started throttling this IP; stopped polling. "
+                "Lower request_delay or wait before the next run.",
+                file=sys.stderr,
+            )
+        else:
+            real, stops = _split_budget_stops(failures)
+            db.log_run(
+                conn,
+                "rss",
+                fetched,
+                kept,
+                None
+                if not real
+                else f"{len(real)} channels failed: {', '.join(real[:5])}",
+                error_kind="budget" if stops and not real else None,
             )
 
     conn.commit()
@@ -762,13 +799,12 @@ def verify(
         out.append(("pool A share", False, "nothing served yet"))
 
     since = (now - timedelta(days=1)).isoformat()
-    # A run stopped by the shared daily request budget is the anti-throttle guard
-    # doing its job, not a broken source. Without this, any manually topped-up day
-    # reports "failed runs" and buries a real failure.
+    # Switch on the recorded kind, never on the error text: a run may log a real
+    # failure and a deliberate budget stop in the same row, and a substring test
+    # used to excuse both (2026-12-01 audit).
     failed = conn.execute(
         "SELECT COUNT(*) FROM runs WHERE error IS NOT NULL AND ts >= ? "
-        "AND error NOT LIKE '%budget%' "
-        "AND error NOT LIKE '%DailyBudgetExhausted%'",
+        "AND COALESCE(error_kind, '') != 'budget'",
         (since,),
     ).fetchone()[0]
     out.append(("source errors in last 24h", failed == 0, f"{failed} failed runs"))
@@ -1259,12 +1295,16 @@ def cmd_expand(args: argparse.Namespace) -> int:
     print(f"kept      {result.kept}")
     if result.errors:
         print(f"failed    {len(result.errors)}: {', '.join(result.errors[:4])}")
+        real, stops = _split_budget_stops(result.errors)
         db.log_run(
             conn,
             "expand",
             result.fetched,
             result.kept,
-            f"{len(result.errors)} failed: {', '.join(result.errors[:4])}",
+            None
+            if not real
+            else f"{len(real)} failed: {', '.join(real[:4])}",
+            error_kind="budget" if stops and not real else None,
         )
         conn.commit()
     return 0
