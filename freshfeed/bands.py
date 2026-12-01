@@ -289,13 +289,19 @@ def select(
         served_df = (
             dup.Index(served_titles).df if len(served_titles) >= 10 else None
         )
+        # The cut-offs must be expressed in the same units as the df they are
+        # compared against. Rarity is counted over the feed, so the cut-offs are
+        # a fraction of the feed: passing them to scaled() and letting it
+        # recompute pool ratios discarded them entirely (2026-12-01 audit).
         rules = dup.Rules(
             cosine=cfg.dup.cosine,
             trigram=cfg.dup.trigram,
             theme_cap=cfg.dup.theme_cap,
+        ).scaled(
+            len(served_titles) + len(rows),
             dup_df_max=max(3, round(0.05 * len(served_titles))),
             theme_df_max=max(10, round(0.30 * len(served_titles))),
-        ).scaled(len(served_titles) + len(rows))
+        )
         dup_index = dup.Index([r.title for r in rows] + served_titles)
         hits = dup.cross_day(
             served_titles, [r.title for r in rows], rules, index=dup_index, df=served_df

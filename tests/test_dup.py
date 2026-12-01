@@ -266,3 +266,17 @@ class TestRaritySource(unittest.TestCase):
         guard.add("Kingdom Rush 6 Dwarven Culverin")
         reason = guard.check("Kingdom Rush 6 Genesis Part 6: SUN RAY!!")
         self.assertTrue(reason and reason.startswith("duplicate:"), reason)
+
+
+class TestScaledCutOffs(unittest.TestCase):
+    """scaled() must not overwrite a cut-off the caller calibrated."""
+
+    def test_explicit_cut_offs_survive_scaling(self):
+        rules = dup.Rules().scaled(2400, dup_df_max=8, theme_df_max=46)
+        self.assertEqual(rules.dup_df_max, 8)
+        self.assertEqual(rules.theme_df_max, 46)
+
+    def test_omitted_cut_offs_still_scale_with_the_pool(self):
+        rules = dup.Rules().scaled(2400)
+        self.assertEqual(rules.dup_df_max, max(8, round(0.001 * 2400)))
+        self.assertEqual(rules.theme_df_max, max(50, round(0.01 * 2400)))

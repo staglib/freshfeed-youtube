@@ -148,14 +148,34 @@ class Rules:
     theme_shared: int = 2
     theme_cap: int = 2
 
-    def scaled(self, n_docs: int) -> "Rules":
-        """Ratios with a floor, so the cut-offs do not drift as the pool grows."""
+    def scaled(
+        self,
+        n_docs: int,
+        *,
+        dup_df_max: int | None = None,
+        theme_df_max: int | None = None,
+    ) -> "Rules":
+        """Ratios with a floor, so the cut-offs do not drift as the pool grows.
+
+        ``dup_df_max`` / ``theme_df_max`` override the pool-derived ratio. The
+        caller uses that when rarity is counted over the feed instead of the
+        pool: scaling a feed-sized df with a pool-sized cut-off silently
+        discards the caller's calibration (2026-12-01 audit).
+        """
         return Rules(
             cosine=self.cosine,
             trigram=self.trigram,
-            dup_df_max=max(8, int(round(0.001 * n_docs))),
+            dup_df_max=(
+                max(8, int(round(0.001 * n_docs)))
+                if dup_df_max is None
+                else dup_df_max
+            ),
             theme_df_min=self.theme_df_min,
-            theme_df_max=max(50, int(round(0.01 * n_docs))),
+            theme_df_max=(
+                max(50, int(round(0.01 * n_docs)))
+                if theme_df_max is None
+                else theme_df_max
+            ),
             theme_shared=self.theme_shared,
             theme_cap=self.theme_cap,
         )
