@@ -873,3 +873,35 @@ class TestBudgetSplit(unittest.TestCase):
         )
         self.assertEqual(real, ["linux:TimeoutError"])
         self.assertEqual(len(stops), 2)
+
+
+class TestRoundTrail(unittest.TestCase):
+    """A round must survive the connection that wrote it.
+
+    set_rule does not commit, so the last round of a run used to be rolled back
+    on close and the audit trail never existed (2026-12-01 review).
+    """
+
+    def test_round_is_persisted(self):
+        import json
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = f"{tmp}/feed.db"
+            conn = db.connect(path)
+            db.init(conn)
+            cli._record_round(
+                conn, "2026-12-01", gap=7, picked=7, before=43, dropped=3,
+                blocked=True,
+            )
+            conn.close()
+
+            reopened = db.connect(path)
+            db.init(reopened)
+            trail = json.loads(db.get_rule(reopened, "rounds:2026-12-01", "[]"))
+            reopened.close()
+
+        self.assertEqual(len(trail), 1)
+        self.assertEqual(trail[0]["dropped"], 3)
+        self.assertEqual(trail[0]["gap"], 7)
+        self.assertTrue(trail[0]["blocked"])

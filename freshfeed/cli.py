@@ -358,6 +358,50 @@ def _split_budget_stops(errors: list[str]) -> tuple[list[str], list[str]]:
     return real, stops
 
 
+def _record_round(
+    conn: sqlite3.Connection,
+    day: str,
+    *,
+    gap: int,
+    picked: int,
+    before: int,
+    dropped: int,
+    blocked: bool,
+) -> None:
+    """Append one selection/verify round to the day's trail.
+
+    Without this a round is invisible: a rejected pick clears `served_on`,
+    deletes the `watched` row and decrements the count, so the day ends shorter
+    with no record of what happened. The 2026-12-01 audit could not account for
+    four slots for exactly that reason.
+    """
+    key = f"rounds:{day}"
+    try:
+        trail = json.loads(db.get_rule(conn, key, "[]") or "[]")
+    except ValueError:
+        trail = []
+    if not isinstance(trail, list):
+        trail = []
+    after = conn.execute(
+        "SELECT COUNT(*) FROM videos WHERE served_on = ?", (day,)
+    ).fetchone()[0]
+    trail.append(
+        {
+            "round": len(trail) + 1,
+            "gap": gap,
+            "picked": picked,
+            "served_before": before,
+            "dropped": dropped,
+            "blocked": bool(blocked),
+            "served_after": after,
+        }
+    )
+    db.set_rule(conn, key, json.dumps(trail))
+    # set_rule does not commit, and the last round runs after the final
+    # mark_served commit: without this the trail is rolled back on close.
+    conn.commit()
+
+
 def _verify_served(
     conn: sqlite3.Connection, cfg: config.Config, day: str
 ) -> tuple[int, bool]:
@@ -633,7 +677,19 @@ def cmd_run(args: argparse.Namespace) -> int:
     # Verify what the day already holds first (a re-run repairs yesterday's
     # mistakes before topping up).
     if want_verify:
-        _verify_served(conn, cfg, today)
+        before = conn.execute(
+            "SELECT COUNT(*) FROM videos WHERE served_on = ?", (today,)
+        ).fetchone()[0]
+        first_dropped, first_blocked = _verify_served(conn, cfg, today)
+        _record_round(
+            conn,
+            today,
+            gap=0,
+            picked=0,
+            before=before,
+            dropped=first_dropped,
+            blocked=first_blocked,
+        )
     # A rejected pick leaves a hole; verify after each round and top up.
     for _ in range(3 if want_verify else 1):
         already = conn.execute(
@@ -673,9 +729,28 @@ def cmd_run(args: argparse.Namespace) -> int:
                 select.mark_served(conn, sel.items, today)
                 _merge_warnings(conn, today, sel.warnings)
                 conn.commit()
+        picked = len(sel.items) if sel and getattr(sel, "items", None) else 0
         if not want_verify:
+            _record_round(
+                conn,
+                today,
+                gap=gap,
+                picked=picked,
+                before=already,
+                dropped=0,
+                blocked=False,
+            )
             break
         _dropped, blocked = _verify_served(conn, cfg, today)
+        _record_round(
+            conn,
+            today,
+            gap=gap,
+            picked=picked,
+            before=already,
+            dropped=_dropped,
+            blocked=blocked,
+        )
         if blocked or not _dropped:
             break
 
