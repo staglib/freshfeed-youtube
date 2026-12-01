@@ -4,6 +4,8 @@ Not started. Ordered roughly by value, not by effort. Each entry says what it is
 why it matters, and what must be true before it starts.
 
 Phase 3 closed 2026-11-30 — see [CLOSEOUT-PHASE-3.md](CLOSEOUT-PHASE-3.md).
+Audited 2026-12-01, six defects corrected — see
+[verification-audit-20261201.md](verification-audit-20261201.md).
 
 ## Open work
 
@@ -19,6 +21,9 @@ Phase 3 closed 2026-11-30 — see [CLOSEOUT-PHASE-3.md](CLOSEOUT-PHASE-3.md).
 - [ ] Undated discovery rows rank as "fresh" → [context](BACKLOG.md)
 - [ ] Per-bucket minimums (one item from every query family per day) → [context](BACKLOG.md)
 - [ ] Phone/TV delivery → [context](BACKLOG.md)
+- [ ] V6a: treat a short day as short, not as band drift → [context](verification-audit-20261201.md#residual-risk)
+- [ ] Cover the run loop's source-error paths with tests (discover, expand, rss) → [context](verification-audit-20261201.md#residual-risk)
+- [ ] Explain the four unaccounted slots from 2026-12-01 if the round trail shows a recurrence → [context](verification-audit-20261201.md#the-four-unaccounted-slots)
 
 ## Phase 3 — owner requests (2026-11-30)
 

@@ -1,7 +1,7 @@
 ---
 status: active
-summary: "Personal YouTube feed that shows only videos you have not seen; Phase 3 closed 2026-11-30 — click-to-play page, duplicate gate on, thumbs via a local server."
-updated: 2026-11-30
+summary: "Personal YouTube feed that shows only videos you have not seen; Phase 3 closed 2026-11-30, audited 2026-12-01 — click-to-play page, duplicate gate on, thumbs via a local server."
+updated: 2026-12-01
 ---
 
 # freshfeed-youtube
@@ -10,11 +10,11 @@ A personal, local feed of YouTube videos that are provably new to one viewer.
 YouTube is used as a video host; novelty is enforced by local rule, not by asking
 the recommendation system for it.
 
-Status: **Phase 2 closed 2026-11-30 — bands, generated queries, related expansion.
-FreeTube retired 2026-11-30; the feed is used through the HTML page (links open
-YouTube in a new tab) or the Haruna playlist shortcut.** Phase 1 closeout is
-`CLOSEOUT-PHASE-1.md`; Phase 2 closeout is `CLOSEOUT-PHASE-2.md`; the design and its
-review rounds are `PHASE-2-PROPOSAL.md` (rev 4, signed off).
+Status: **Phase 3 closed 2026-11-30 — click-to-play page, duplicate/theme gate on,
+channel quality, language checks, local votes and knobs. Audited 2026-12-01; six
+defects corrected, including a duplicate cut-off that never took effect.** Phase 1
+closeout is `CLOSEOUT-PHASE-1.md`; Phase 2 closeout is `CLOSEOUT-PHASE-2.md`; the
+design and its review rounds are `PHASE-2-PROPOSAL.md` (rev 4, signed off).
 
 ## Where to look
 
@@ -22,6 +22,7 @@ review rounds are `PHASE-2-PROPOSAL.md` (rev 4, signed off).
 - [SPEC.md](SPEC.md) — the behaviour the feed must have.
 - [DECISIONS.md](DECISIONS.md) — settled design questions and their reasons.
 - [CLOSEOUT-PHASE-3.md](CLOSEOUT-PHASE-3.md) — Phase 3 closeout, review rounds, rollback, limitations.
+- [verification-audit-20261201.md](verification-audit-20261201.md) — independent audit of the Phase 3 claims, the six fixes it produced, and what remains unexplained.
 - [CLOSEOUT-PHASE-2.md](CLOSEOUT-PHASE-2.md) — Phase 2 closeout and test evidence.
 - [PHASE-2-PROPOSAL.md](PHASE-2-PROPOSAL.md) — design and review rounds (rev 4, signed off).
 - [PHASE-3-PLAN.md](PHASE-3-PLAN.md) — page, duplicate gate, quality weight, language checks, and what the reviewers changed.

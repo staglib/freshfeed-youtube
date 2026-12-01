@@ -735,3 +735,36 @@ exploration triple, the discovery floor and the strictness clamp.
 - Layout caught by a screenshot: the panel was inside the flex toolbar and the
   clamp pair stacked vertically. It now sits below the toolbar as its own block,
   with the pair inline.
+
+## 2026-12-01 — A cut-off is expressed in the units of the df it is compared to
+
+Rarity moved from the candidate pool to the served feed, but the cut-offs stayed
+pool-scaled: `Rules.scaled()` rebuilt the rules and discarded the values the
+selector had just computed. The result was a knob that looked calibrated and did
+nothing.
+
+A threshold and the count it is compared against must share a denominator. When
+the df is counted over the feed, the cut-off is a fraction of the feed
+(`dup.feed_cutoffs`), and one definition serves both the selector and
+`dup-report` so the diagnostic cannot drift from the engine again.
+
+## 2026-12-01 — A run records why it stopped; failure is never inferred from text
+
+`verify` excused any run whose error string contained "budget". discover and
+expand join every cause into one message, so a real timeout logged beside a
+deliberate stop was excused with it. One field cannot hold two causes and be read
+back reliably.
+
+`runs.error_kind` now names a deliberate stop, and the split happens while the
+causes are still a list. Readers switch on the kind. A historical text match is
+frozen once by the migration and never evaluated again.
+
+## 2026-12-01 — Every selection round leaves a record
+
+A rejected pick clears `served_on`, deletes the `watched` row and decrements the
+day's count, so a round can vanish without trace — which is why four slots from
+2026-12-01 remain unexplained. Each round now appends to `rounds:<day>` with its
+gap, picks, drops and the count before and after, and commits it.
+
+Corollary: a claim that a day is short "because of X" needs the round record, not
+an inference from the final count.
