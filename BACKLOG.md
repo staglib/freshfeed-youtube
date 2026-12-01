@@ -18,9 +18,11 @@ Audited 2026-12-01, six defects corrected — see
 - [x] Settings panel in the page: tier-1 knobs, saved straight to the override store with a confirmation
 - [ ] "More like this" as an item signal, separate from a channel vote → [context](PHASE-3-PLAN.md#the-loop-that-makes-it-worth-building)
 - [ ] Quality design B: let quality influence which slots fill (config weight, default 0) → [context](PHASE-3-PLAN.md#3-channel-quality-weight)
-- [ ] Undated discovery rows rank as "fresh" → [context](BACKLOG.md)
-- [ ] Per-bucket minimums (one item from every query family per day) → [context](BACKLOG.md)
-- [ ] Phone/TV delivery → [context](BACKLOG.md)
+- [ ] Undated discovery rows rank as "fresh" → [detail](#smaller-items-already-known-unscheduled)
+- [ ] Per-bucket minimums (one item from every query family per day) → [detail](#smaller-items-already-known-unscheduled)
+- [ ] In-app dismiss from the page (the CLI has `freshfeed dismiss`) → [detail](#smaller-items-already-known-unscheduled)
+- [ ] Publish `watchlog` as a standalone MIT sidecar → [detail](#smaller-items-already-known-unscheduled)
+- [ ] Phone/TV delivery → [detail](#smaller-items-already-known-unscheduled)
 - [ ] V6a: treat a short day as short, not as band drift → [context](verification-audit-20261201.md#residual-risk)
 - [ ] Cover the run loop's source-error paths with tests (discover, expand, rss) → [context](verification-audit-20261201.md#residual-risk)
 - [ ] Explain the four unaccounted slots from 2026-12-01 if the round trail shows a recurrence → [context](verification-audit-20261201.md#the-four-unaccounted-slots)
@@ -195,10 +197,11 @@ allocated, which is the point of the whole project.
 - **Undated discovery rows rank as "fresh".** `bands.Candidate.rank_key` is
   `published_at or first_seen`, so a row whose age text did not parse sorts as if
   published today and jumps its bucket. Fix: a separate lower tier for undated rows.
-- **In-app dismiss** — see Phase 3 option 2.
-- **FreeTube upstream telemetry hook** — replace the DevTools port with an opt-in POST
-  on pause/end (`PHASE-2-PROPOSAL.md` §12).
-- **Publish `watchlog`** as a standalone MIT sidecar, same section.
+- **In-app dismiss** — the CLI has `freshfeed dismiss`; the page has no route. Open.
+- **FreeTube upstream telemetry hook — DROPPED 2026-11-30.** FreeTube was retired
+  (SABR loop on the Starlink IP), so the hook has nothing to attach to. The idea
+  below is kept only as history.
+- **Publish `watchlog`** as a standalone MIT sidecar, same section. Open.
 - **Per-bucket minimums** (at least one item from every query family per day).
 - **Language verification depends on yt-dlp, which is IP-blocked.** On 2026-11-30,
   after roughly 50 unpaced lookups, the existing `%(language)s|%(duration)s` call
@@ -208,9 +211,10 @@ allocated, which is the point of the whole project.
   `player` is `LOGIN_REQUIRED` for WEB/IOS/MWEB — so it is an IP block, not a
   client or version problem. `search`/`browse` still work. Degradation is safe
   (`_verify_served` caches nothing, the strict title heuristic decides) but new
-  videos get the weaker check. Plan (`PHASE-3-PLAN.md` §4): pace the lookups, cap
-  them per day, stop the batch on the first challenge, cache language **per
-  channel**, and show a "verification degraded" warning. Cookies from a dedicated
+  videos get the weaker check. **Mitigation shipped 2026-11-30** (`PHASE-3-PLAN.md`
+  §4): paced lookups, a per-day cap, a 6 h cooldown that stops the batch on the
+  first challenge, a per-channel language cache and a "verification degraded"
+  warning. What remains open is the block itself; cookies from a dedicated
   throwaway account are the only thing that reliably clears it, and that is an
   owner decision, not a default.
 - **Phone/TV delivery.**
